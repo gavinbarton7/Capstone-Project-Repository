@@ -3,9 +3,24 @@ import { usePlaidLink } from 'react-plaid-link'
 
 function BankAccounts() {
     const [linkToken, setLinkToken] = useState(null)
-    const [accounts, setAccounts] = useState([])
+    const [accounts, setAccounts] = useState(() => {
+        try {
+            const savedAccounts = localStorage.getItem('money-bank-accounts')
+            return savedAccounts ? JSON.parse(savedAccounts) : []
+        } catch {
+            return []
+        }
+    })
     const [errorMessage, setErrorMessage] = useState('')
     const [isConnecting, setIsConnecting] = useState(false)
+
+    const bankAccountTypes = [
+        'checking',
+        'savings',
+        'cd',
+        'money market',
+        'cash management'
+    ]
 
     useEffect(() => {
         async function createLinkToken() {
@@ -58,7 +73,18 @@ function BankAccounts() {
                     return
                 }
 
-                setAccounts(data.accounts)
+                const filteredAccounts = data.accounts.filter(account =>
+                    bankAccountTypes.includes(
+                        String(account.subtype).toLowerCase()
+                    )
+                )
+
+                setAccounts(filteredAccounts)
+
+                localStorage.setItem(
+                    'money-bank-accounts',
+                    JSON.stringify(filteredAccounts)
+                )
             } catch (error) {
                 console.error('Unable to retrieve Plaid accounts:', error)
                 setErrorMessage('Unable to load bank accounts.')
@@ -74,14 +100,21 @@ function BankAccounts() {
         }
     })
 
+    const totalBalance = accounts.reduce(
+        (total, account) =>
+            total + Number(account.current_balance || 0),
+        0
+    )
+
     return (
-        <div className="dashboard-content">
+        <div className="dashboard-content bank-accounts-page">
 
             <div className="dashboard-heading">
-
                 <div>
                     <h1>Bank Accounts</h1>
-                    <p>View and manage your connected bank accounts.</p>
+                    <p>
+                        View balances and manage your connected accounts.
+                    </p>
                 </div>
 
                 <div className="dashboard-actions">
@@ -91,50 +124,95 @@ function BankAccounts() {
                         onClick={() => open()}
                         disabled={!ready || !linkToken || isConnecting}
                     >
-                        {isConnecting ? 'Connecting...' : 'Connect to Plaid'}
+                        {isConnecting
+                            ? 'Connecting...'
+                            : 'Connect to Plaid'}
                     </button>
                 </div>
-
             </div>
 
             {errorMessage && (
-                <p>{errorMessage}</p>
+                <div className="bank-error-message">
+                    {errorMessage}
+                </div>
             )}
 
             {accounts.length > 0 && (
-                <div className="row g-3 mt-3">
+                <>
+                    <div className="bank-summary-card">
+                        <div>
+                            <span>Total bank balance</span>
+                            <h2>
+                                ${totalBalance.toLocaleString('en-US', {
+                                minimumFractionDigits: 2,
+                                maximumFractionDigits: 2
+                            })}
+                            </h2>
+                        </div>
 
-                    {accounts.map(account => (
-                        <div
-                            className="col-md-4"
-                            key={account.account_id}
-                        >
-                            <div className="card h-100">
-                                <div className="card-body">
+                        <div className="bank-summary-count">
+                            <strong>{accounts.length}</strong>
+                            <span>
+                                {accounts.length === 1
+                                    ? 'Connected account'
+                                    : 'Connected accounts'}
+                            </span>
+                        </div>
+                    </div>
 
-                                    <h5 className="card-title">
-                                        {account.name}
-                                    </h5>
+                    <div className="bank-account-grid">
+                        {accounts.map(account => (
+                            <div
+                                className="bank-account-card"
+                                key={account.account_id}
+                            >
+                                <div className="bank-card-top">
+                                    <div>
+                                        <span className="bank-card-label">
+                                            Bank account
+                                        </span>
 
-                                    <p className="card-text">
-                                        ••••{account.mask}
-                                    </p>
+                                        <h3>{account.name}</h3>
+                                    </div>
 
-                                    <p className="card-text">
+                                    <span className="bank-account-badge">
                                         {account.subtype}
-                                    </p>
+                                    </span>
+                                </div>
 
-                                    <h4>
-                                        ${Number(
-                                        account.current_balance || 0
-                                    ).toFixed(2)}
-                                    </h4>
+                                <div className="bank-account-number">
+                                    •••• {account.mask}
+                                </div>
 
+                                <div className="bank-balance-section">
+                                    <span>Current balance</span>
+
+                                    <strong>
+                                        $
+                                        {Number(
+                                            account.current_balance || 0
+                                        ).toLocaleString('en-US', {
+                                            minimumFractionDigits: 2,
+                                            maximumFractionDigits: 2
+                                        })}
+                                    </strong>
                                 </div>
                             </div>
-                        </div>
-                    ))}
+                        ))}
+                    </div>
+                </>
+            )}
 
+            {accounts.length === 0 && !errorMessage && (
+                <div className="bank-empty-state">
+                    <div className="bank-empty-icon">$</div>
+
+                    <h3>No bank accounts connected</h3>
+
+                    <p>
+                        Connect a Plaid Sandbox account to view your
+                        balances here.
+                    </p>
                 </div>
             )}
 
