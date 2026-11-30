@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from flask import Flask, jsonify  # noqa: E402
 
+from backend.account import account_bp  # noqa: E402
 from backend.auth import auth_bp  # noqa: E402
 from backend.plaid_routes import plaid_bp  # noqa: E402
 from database.db import init_db  # noqa: E402
@@ -31,6 +32,7 @@ def create_app():
     init_db()  # creates the database file and tables if they are missing
 
     app.register_blueprint(auth_bp)
+    app.register_blueprint(account_bp)
     app.register_blueprint(plaid_bp, url_prefix="/api/plaid")
 
     @app.errorhandler(404)

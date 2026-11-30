@@ -49,3 +49,22 @@ export function logoutUser() {
 export function getCurrentUser() {
     return request('GET', '/auth/me')
 }
+
+
+export function getProfile() {
+    return request('GET', '/profile')
+}
+
+export function updateProfile(profile) {
+    return request('PUT', '/profile', profile)
+}
+
+export function getSettings() {
+    return request('GET', '/settings')
+}
+
+export function updateSettings(changes) {
+    return request('PUT', '/settings', changes)
+}
+
+export const PROFILE_UPDATED_EVENT = 'money:profile-updated'
