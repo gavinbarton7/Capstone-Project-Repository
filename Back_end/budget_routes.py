@@ -1,4 +1,4 @@
-"""Budgets: a user's budget plans.
+"""Budgets: a user's budget plans
 
 Endpoints (all need a signed-in user, otherwise 401)
     GET    /api/budgets         -> {budgets: [...]}  oldest first
@@ -7,14 +7,14 @@ Endpoints (all need a signed-in user, otherwise 401)
     DELETE /api/budgets/<id>    -> {ok: true}
 
 A budget is {id, items: [{title, amount}]}. A user only ever sees and changes
-their own budgets (every query is filtered by user_id).
+their own budgets (every query is filtered by user_id)
 
 How it's stored (see schema.sql)
     budgets             one row per budget (name "Budget", this month, status "saved")
     categories          each item `title` is a category (created if new,
                         matched ignoring capitalization)
     budget_allocations  one row per item: budget + category + amount_cents
-Amounts are whole cents in the database and dollars (e.g. 1200.5) in the API.
+Amounts are whole cents in the database and dollars (e.g. 1200.5) in the API
 The database needs a title and an amount above 0, so other rows are skipped,
 and the same title twice is added together
 """
@@ -28,7 +28,7 @@ from db_connection import db
 
 budgets_bp = Blueprint("budgets", __name__, url_prefix="/api/budgets")
 
-NO_ITEMS_ERROR = "A budget needs at least one item with a title and an amount."
+NO_ITEMS_ERROR = "A budget needs at least one item with a title and an amount"
 
 
 def _clean_items(raw_items):

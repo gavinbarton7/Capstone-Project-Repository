@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
+# This file works both in the same folder as app.py and inside a tests/ subfolder.
+_HERE = Path(__file__).resolve().parent
+BACKEND_DIR = _HERE if (_HERE / "app.py").exists() else _HERE.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app import create_app  # noqa: E402

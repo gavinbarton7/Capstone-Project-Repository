@@ -1,6 +1,6 @@
 """Cache Money backend: starts the server and plugs the other files together.
 
-HOW THE BACKEND IS SPLIT (one job per file)
+ONE JOB PER FILE (this is the main though)
     app.py              creates the app, registers the pieces, runs it
     db_connection.py    finds + creates the SQLite database; with db as connection
     validation.py       for names, email, password, phone, ZIP, birthday
@@ -8,8 +8,13 @@ HOW THE BACKEND IS SPLIT (one job per file)
     profile_routes.py   profile details, email change, password, delete account
     settings_routes.py  language, date format, week start (+ format_date helper)
     budget_routes.py    budget plans
+    accounts_routes.py  the cards & accounts a person tracks (max 5), Expenses + Profile pages
+    expense_routes.py   expenses: from the bank (Plaid) and added by hand (cash)
+    investment_routes.py  top 5 ETFs + top 5 mutual funds (prices come from market_data.py)
+    market_data.py      which funds count as top, and the once-a-day price lookup
+    plaid_routes.py     bank connection through Plaid (optional: needs plaid-python + keys)
+    plaid_sync.py       saves what Plaid returns: accounts and transactions
     pages.py            the plain HTML pages in /templates (optional)
-    plaid_routes.py     bank connection through Plaid (optional, only in the team repo)
     schema.sql          the database tables
 
 TWO WAYS TO RUN IT (same code, nothing to switch by hand)
@@ -41,11 +46,14 @@ sys.path.insert(0, str(HERE))
 
 from flask import Flask, jsonify  
 
-from auth import auth_bp  
-from budget_routes import budgets_bp  
-from db_connection import database_path, init_db  
-from profile_routes import profile_bp 
-from settings_routes import settings_bp  
+from accounts_routes import accounts_bp  # noqa: E402
+from auth import auth_bp  # noqa: E402
+from budget_routes import budgets_bp  # noqa: E402
+from db_connection import database_path, init_db  # noqa: E402
+from expense_routes import expenses_bp  # noqa: E402
+from investment_routes import investments_bp  # noqa: E402
+from profile_routes import profile_bp  # noqa: E402
+from settings_routes import settings_bp  # noqa: E402
 
 
 def pages_enabled():
@@ -71,11 +79,14 @@ def create_app():
     app.register_blueprint(profile_bp)    # /api/profile...
     app.register_blueprint(settings_bp)   # /api/settings
     app.register_blueprint(budgets_bp)    # /api/budgets...
+    app.register_blueprint(accounts_bp)   # /api/accounts...
+    app.register_blueprint(expenses_bp)   # /api/expenses...
+    app.register_blueprint(investments_bp)  # /api/investments/top-funds
 
     # ---- Plaid (only if its file and packages are there) ----
-    # The team repo has plaid_routes.py and needs `pip install plaid-python python-dotenv`
-    # A stand-alone folder without them simply skips it
-    # WIP Still
+    # Needs plaid_routes.py next to this file and `pip install plaid-python python-dotenv`.
+    # Without them this is simply skipped: cards and cash expenses still work, only the
+    # "Connect bank" button is unavailable.
     app.config["PLAID_ENABLED"] = False
     try:
         from plaid_routes import plaid_bp

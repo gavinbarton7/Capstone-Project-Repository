@@ -3,12 +3,194 @@
 <head><title>Expenses</title></head>
 <body>
   <nav> <a href="/profile">Profile</a> | <a href="/setting">Setting</a></nav>
-  <nav><a href="/dashboard">Dashboard</a> | <a href="/budget">Budget</a> | <a href="/expenses">Expenses</a> | <a href="/logout">Log out</a></nav>
+  <nav><a href="/dashboard">Dashboard</a> | <a href="/budget">Budget</a> | <a href="/expenses">Expenses</a> | <a href="/investments">Investments</a> | <a href="/logout">Log out</a></nav>
   <h1>Expenses</h1>
-  <p> Display the expenses here! </p>
-  <br>
-  <p>For prototype, be able to text expenses here. </p>
-  <p>Database wise, display from 'expense' tab.</p>
-  <p>ie. type it and instantly sort, or use connected acc.</p>
+
+  <!-- Shown only while the person has no card or account yet -->
+  <p id="no-accounts-banner" hidden><strong>Add your credit card</strong> (below) to see your expenses by card, or connect your bank.</p>
+
+  <p>
+    <button type="button" id="add-expense-btn">Add cash expense</button>
+    <button type="button" id="plaid-btn" hidden>Connect bank with Plaid</button>
+    <button type="button" id="refresh-btn" hidden>Refresh from bank</button>
+  </p>
+  <p id="bank-message"></p>
+
+  <!-- Add an expense by hand: amount, title, optional description. Saved through POST /api/expenses -->
+  <form id="expense-form" hidden>
+    <h3>Add an expense</h3>
+    <label>Title <input name="title" maxlength="100" required placeholder="e.g. Haircut"></label>
+    <label>Amount <input name="amount" inputmode="decimal" required placeholder="0.00"></label>
+    <label>Description (optional) <input name="description" maxlength="500" placeholder="e.g. paid cash"></label>
+    <button type="submit">Save expense</button>
+    <button type="button" id="cancel-expense-btn">Cancel</button>
+  </form>
+  <p id="expense-message"></p>
+
+  <h2>Your expenses</h2>
+  <label>Show
+    <select id="account-filter"><option value="">All accounts</option></select>
+  </label>
+  <p><strong>Total: <span id="total">$0.00</span></strong> <span id="by-account"></span></p>
+
+  <table border="1" cellpadding="4">
+    <thead><tr><th>Date</th><th>Title</th><th>Category</th><th>Account</th><th>Amount</th><th></th></tr></thead>
+    <tbody id="expense-rows"></tbody>
+  </table>
+  <p id="no-expenses" hidden>No expenses yet.</p>
+
+  {% include "_accounts_panel.html" %}
+
+  <script>
+    const rows = document.getElementById("expense-rows");
+    const filter = document.getElementById("account-filter");
+    const expenseForm = document.getElementById("expense-form");
+    const expenseMessage = document.getElementById("expense-message");
+    const bankMessage = document.getElementById("bank-message");
+    const plaidBtn = document.getElementById("plaid-btn");
+    const refreshBtn = document.getElementById("refresh-btn");
+
+    function money(n) {
+      return "$" + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function cell(text) {
+      const td = document.createElement("td");
+      td.textContent = text;
+      return td;
+    }
+
+    // ---------- the list ----------
+    async function loadExpenses() {
+      const query = filter.value ? "?account_id=" + encodeURIComponent(filter.value) : "";
+      const res = await fetch("/api/expenses" + query);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      rows.replaceChildren();
+      data.expenses.forEach(expense => {
+        const tr = document.createElement("tr");
+        tr.append(cell(expense.date_display), cell(expense.title), cell(expense.category),
+                  cell(expense.account_name), cell("-" + money(expense.amount)));
+        const last = document.createElement("td");
+        if (expense.source === "manual") {            // bank transactions can't be deleted
+          const del = document.createElement("button");
+          del.textContent = "Delete";
+          del.addEventListener("click", async () => {
+            if (!confirm("Delete " + expense.title + "?")) return;
+            await fetch("/api/expenses/" + expense.id, { method: "DELETE" });
+            loadExpenses();
+          });
+          last.append(del);
+        }
+        tr.append(last);
+        rows.append(tr);
+      });
+
+      document.getElementById("total").textContent = money(data.total);
+      document.getElementById("by-account").textContent =
+        data.by_account.length > 1 ? " (" + data.by_account.map(g => g.name + ": " + money(g.total)).join(", ") + ")" : "";
+      document.getElementById("no-expenses").hidden = data.count > 0;
+      document.getElementById("no-accounts-banner").hidden = data.has_accounts;
+    }
+    filter.addEventListener("change", loadExpenses);
+
+    // ---------- add a cash expense ----------
+    document.getElementById("add-expense-btn").addEventListener("click", () => {
+      expenseForm.hidden = false;
+      expenseForm.elements.title.focus();
+    });
+    document.getElementById("cancel-expense-btn").addEventListener("click", () => {
+      expenseForm.hidden = true;
+      expenseForm.reset();
+    });
+    expenseForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const res = await fetch("/api/expenses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(new FormData(expenseForm))),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        expenseMessage.textContent = data.error || "Could not save the expense.";
+        return;
+      }
+      expenseMessage.textContent = "Saved " + data.expense.title + ".";
+      expenseForm.reset();
+      expenseForm.hidden = true;
+      loadExpenses();
+    });
+
+    // ---------- the cards & accounts panel tells us when the list changes ----------
+    window.addEventListener("accounts-changed", (event) => {
+      const data = event.detail;
+      const chosen = filter.value;
+      filter.replaceChildren(new Option("All accounts", ""));
+      data.accounts.forEach(a => filter.append(new Option(a.name + (a.last4 ? " ..." + a.last4 : ""), a.id)));
+      filter.append(new Option("Cash / other", "none"));
+      filter.value = [...filter.options].some(o => o.value === chosen) ? chosen : "";
+
+      plaidBtn.hidden = !data.plaid_available;
+      refreshBtn.hidden = !data.accounts.some(a => a.source === "plaid");
+      loadExpenses();
+    });
+
+    // ---------- connect a bank (Plaid) ----------
+    function loadPlaidScript() {
+      return new Promise((resolve, reject) => {
+        if (window.Plaid) return resolve();
+        const script = document.createElement("script");
+        script.src = "https://cdn.plaid.com/link/v2/stable/link-initialize.js";
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("Could not load Plaid."));
+        document.head.append(script);
+      });
+    }
+
+    plaidBtn.addEventListener("click", async () => {
+      bankMessage.textContent = "";
+      try {
+        await loadPlaidScript();
+        const tokenRes = await fetch("/api/plaid/link-token", { method: "POST" });
+        const tokenData = await tokenRes.json();
+        if (!tokenRes.ok) throw new Error(tokenData.error || "Could not start Plaid.");
+
+        Plaid.create({
+          token: tokenData.link_token,
+          onSuccess: async (publicToken, metadata) => {
+            const res = await fetch("/api/plaid/exchange-token", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                public_token: publicToken,
+                institution_name: metadata && metadata.institution ? metadata.institution.name : undefined,
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) { bankMessage.textContent = data.error || "Could not connect the bank."; return; }
+            let text = "Bank connected: " + data.added_accounts + " account(s) added.";
+            if (data.skipped_accounts) text += " " + data.skipped_accounts + " not added (limit of 5).";
+            if (data.sync_error) text += " " + data.sync_error;
+            bankMessage.textContent = text;
+            window.reloadAccounts();
+          },
+        }).open();
+      } catch (error) {
+        bankMessage.textContent = error.message;
+      }
+    });
+
+    refreshBtn.addEventListener("click", async () => {
+      bankMessage.textContent = "Updating...";
+      const res = await fetch("/api/plaid/sync", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      bankMessage.textContent = !res.ok ? (data.error || "Could not update.")
+        : data.errors && data.errors.length ? data.errors.join(" ")
+        : "Updated: " + data.added + " new, " + data.modified + " changed, " + data.removed + " removed.";
+      loadExpenses();
+    });
+    // First load. (The accounts panel also triggers a reload once it knows the accounts.)
+    loadExpenses();
+  </script>
 </body>
 </html>

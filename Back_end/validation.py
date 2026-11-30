@@ -11,11 +11,15 @@ To change a rule (for example allow 11-digit phone numbers), change it here once
 
 import re
 from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
 
 # ---- limits you may want to change --------
 MIN_PASSWORD_LENGTH = 8
 PHONE_DIGITS = 10   # US number basically
 ZIP_DIGITS = 5
+MAX_TRACKED_ACCOUNTS = 5     # cards/accounts one user can track (the database trigger enforces it too)
+MAX_EXPENSE_DOLLARS = 1_000_000
+MAX_BALANCE_DOLLARS = 100_000_000
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
 # Street / city / state: letters (accents are fine), numbers, spaces and  . , # ' / -
@@ -104,3 +108,107 @@ def validate_birthday(value):
     if day > date.today() or day.year < 1900:
         return None, "Birthday is not a valid date."
     return day.isoformat(), None
+
+
+# ---- money, titles and dates (expenses, cards and accounts) -------------------
+def validate_money(value, label="Amount", *, allow_zero=False, optional=False,
+                   max_dollars=MAX_EXPENSE_DOLLARS):
+    """Dollars typed by a person -> whole cents (an int).
+
+    Accepts 12, 12.5, "12.50", "$1,200.50". At most 2 decimal places, never negative,
+    never NaN. Blank is fine only when optional=True (returns (None, None)).
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return (None, None) if optional else (None, f"{label} is required.")
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None, f"{label} must be a number."
+    text = str(value).strip().replace(",", "")
+    if text.startswith("$"):
+        text = text[1:]
+    try:
+        amount = Decimal(text)
+    except InvalidOperation:
+        return None, f"{label} must be a number."
+    if not amount.is_finite():
+        return None, f"{label} must be a number."
+    if amount < 0 or (amount == 0 and not allow_zero):
+        return None, f"{label} must be more than 0." if not allow_zero else f"{label} cannot be negative."
+    if amount > max_dollars:
+        return None, f"{label} is too large."
+    if amount != amount.quantize(Decimal("0.01")):
+        return None, f"{label} can have at most 2 decimal places."
+    return int(amount * 100), None
+
+
+def validate_title(value, label="Title", max_len=100):
+    """Required short text. Any characters are fine (Coffee & bagel), it is only length-checked."""
+    value = value.strip() if isinstance(value, str) else ""
+    if not value:
+        return None, f"{label} is required."
+    if len(value) > max_len:
+        return None, f"{label} is too long (max {max_len} characters)."
+    if any(ord(ch) < 32 for ch in value):
+        return None, f"{label} has characters that are not allowed."
+    return value, None
+
+
+def validate_description(value, max_len=500):
+    """Optional longer note. Blank -> (None, None). New lines are allowed."""
+    if value is None:
+        return None, None
+    if not isinstance(value, str):
+        return None, "Description must be text."
+    value = value.strip()
+    if not value:
+        return None, None
+    if len(value) > max_len:
+        return None, f"Description is too long (max {max_len} characters)."
+    return value, None
+
+
+def validate_iso_date(value, label="Date", *, allow_future=False):
+    """YYYY-MM-DD. Returns (iso_text, None). Blank/None -> (None, None) so the caller can default it."""
+    raw = str(value).strip() if value is not None else ""
+    if not raw:
+        return None, None
+    try:
+        day = datetime.strptime(raw, "%Y-%m-%d").date()
+    except ValueError:
+        return None, f"{label} must be a valid date (YYYY-MM-DD)."
+    if day.year < 1900 or (not allow_future and day > date.today()):
+        return None, f"{label} is not a valid date."
+    return day.isoformat(), None
+
+
+def validate_last4(value):
+    """Optional. Exactly the LAST FOUR digits of a card/account, never the whole number.
+
+    A longer number is rejected on purpose: this app must not store full card numbers.
+    """
+    raw = str(value).strip() if value is not None else ""
+    if not raw:
+        return None, None
+    if re.fullmatch(r"[0-9]{4}", raw):
+        return raw, None
+    if re.fullmatch(r"[0-9 \-]{5,}", raw):
+        return None, "Enter only the last 4 digits. Never enter your full card number."
+    return None, "Last 4 digits must be exactly 4 numbers."
+
+
+ACCOUNT_KINDS = {                 # value saved -> label shown
+    "credit_card": "Credit card",
+    "checking": "Checking account",
+    "savings": "Savings account",
+}
+_KIND_ALIASES = {
+    "credit": "credit_card", "credit card": "credit_card", "creditcard": "credit_card",
+    "card": "credit_card", "checking account": "checking", "savings account": "savings",
+}
+
+
+def validate_account_kind(value):
+    text = value.strip().lower().replace("-", "_") if isinstance(value, str) else ""
+    text = _KIND_ALIASES.get(text, text.replace(" ", "_"))
+    if text not in ACCOUNT_KINDS:
+        return None, "Type must be credit_card, checking or savings."
+    return text, None

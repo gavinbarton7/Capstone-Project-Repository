@@ -1,10 +1,10 @@
-# Needed to run the backend on its own (HTML pages + API):
+# Needed to run the backend (HTML pages + API, cards, cash expenses, Investments page):
 Flask>=3.0
 
-# Optional. Only the team repo needs these (bank connection through Plaid).
-# Without them the backend still runs; /api/plaid/... is simply left out.
-#   plaid-python>=47.0.0
-#   python-dotenv>=1.2.4
+# Needed only for "Connect bank with Plaid" (the rest works without them; the terminal
+# then prints "Plaid: off" and the Connect button is hidden). Tested with 47.0.0.
+plaid-python>=47.0.0
+python-dotenv>=1.2.4
 
 # Only to run the tests:
-#   pytest>=8.0
+pytest>=8.0

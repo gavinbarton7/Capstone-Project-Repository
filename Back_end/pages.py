@@ -40,6 +40,7 @@ BUDGET_TEMPLATE = "budget.html"
 PROFILE_TEMPLATE = "profile.html"
 SETTING_TEMPLATE = "setting.html"
 EXPENSES_TEMPLATE = "expenses.html"
+INVESTMENTS_TEMPLATE = "investments.html"
 
 # ---- Form field names (the name="..." on each <input>) ------------------------
 # Sign up form:  first_name, last_name, email, password
@@ -178,3 +179,9 @@ def setting():
 @login_required
 def expenses():
     return render_template(EXPENSES_TEMPLATE)
+
+
+@pages_bp.route("/investments")
+@login_required
+def investments():
+    return render_template(INVESTMENTS_TEMPLATE)

@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS plaid_items (
     plaid_item_id    TEXT    NOT NULL UNIQUE,    -- id assigned by Plaid
     access_token     TEXT    NOT NULL,           -- store encrypted, never plain text
     institution_name TEXT    NOT NULL,
-    created_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+    created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    sync_cursor      TEXT                        -- Plaid /transactions/sync bookmark (NULL = never synced)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_plaid_items_user ON plaid_items(user_id);
@@ -81,6 +82,43 @@ CREATE TABLE IF NOT EXISTS bank_accounts (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_bank_accounts_item ON bank_accounts(item_id);
+
+-- ---------------------------------------------------------------------------
+-- tracked_accounts  (the cards & accounts shown on the Expenses and Profile pages)
+--
+-- A user can track at most 5 (see MAX_TRACKED_ACCOUNTS in validation.py and the
+-- trigger below). Each one is EITHER typed in by hand (source 'manual') OR comes
+-- from a Plaid link (source 'plaid', then item_id + plaid_account_id are set).
+-- bank_accounts cannot hold hand-entered cards (it requires Plaid ids), which is
+-- why this is a separate table.
+--
+-- NEVER store a full card number, expiry date or CVV here. last4 is only the last
+-- four digits so the person can tell two cards apart.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS tracked_accounts (
+    tracked_account_id INTEGER PRIMARY KEY,
+    user_id            INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    name               TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+    kind               TEXT    NOT NULL CHECK (kind IN ('credit_card', 'checking', 'savings')),
+    last4              TEXT    CHECK (last4 IS NULL OR last4 GLOB '[0-9][0-9][0-9][0-9]'),
+    balance_cents      INTEGER,                  -- NULL = not entered. For a credit card: the amount owed
+    source             TEXT    NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'plaid')),
+    item_id            INTEGER REFERENCES plaid_items(item_id) ON DELETE CASCADE,
+    plaid_account_id   TEXT    UNIQUE,           -- NULL for hand-entered accounts
+    created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    CHECK (source = 'manual' OR (item_id IS NOT NULL AND plaid_account_id IS NOT NULL))
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_tracked_accounts_user ON tracked_accounts(user_id);
+
+-- Backstop for the "max 5 per user" rule (the API checks first and gives a friendly
+-- message). If you change the limit, change it here AND in validation.py.
+CREATE TRIGGER IF NOT EXISTS trg_tracked_accounts_max_five
+BEFORE INSERT ON tracked_accounts
+FOR EACH ROW
+WHEN (SELECT COUNT(*) FROM tracked_accounts WHERE user_id = NEW.user_id) >= 5
+BEGIN
+    SELECT RAISE(ABORT, 'a user can track at most 5 cards/accounts');
+END;
 
 -- ---------------------------------------------------------------------------
 -- transfers  (UC-BUD-02, FR-BUD-002)
@@ -181,8 +219,25 @@ CREATE TABLE IF NOT EXISTS expenses (
     description  TEXT,
     expense_date TEXT    NOT NULL                -- 'YYYY-MM-DD'
                  CHECK (expense_date IS date(expense_date)),
-    source       TEXT    NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'plaid'))
+    source       TEXT    NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'plaid')),
+    title        TEXT,                           -- short name, e.g. "Coffee". NULL on older rows
+    tracked_account_id   INTEGER REFERENCES tracked_accounts(tracked_account_id) ON DELETE CASCADE,
+                                                 -- NULL = cash / not tied to a card or account
+    plaid_transaction_id TEXT                    -- Plaid's id, used to avoid duplicates (indexes: db_connection.py)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_expenses_user_date ON expenses(user_id, expense_date);
 CREATE INDEX IF NOT EXISTS idx_expenses_category  ON expenses(category_id);
+
+-- ---------------------------------------------------------------------------
+-- fund_quotes  (Investments page: cached daily prices of the "top funds" list)
+-- The list of which funds are shown lives in market_data.py. This table only
+-- remembers the latest price fetched for each ticker so it is looked up once a day.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS fund_quotes (
+    ticker         TEXT    PRIMARY KEY,
+    price_cents    INTEGER NOT NULL CHECK (price_cents > 0),
+    change_percent REAL,                         -- change since the previous close; NULL if unknown
+    quote_date     TEXT,                         -- 'YYYY-MM-DD' the price is for
+    refreshed_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+) STRICT;

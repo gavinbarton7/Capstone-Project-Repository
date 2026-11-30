@@ -3,7 +3,7 @@
 <head><title>Profile</title></head>
 <body>
   <nav> <a href="/profile">Profile</a> | <a href="/setting">Setting</a></nav>
-  <nav><a href="/dashboard">Dashboard</a> | <a href="/budget">Budget</a> | <a href="/expenses">Expenses</a> | <a href="/logout">Log out</a></nav>
+  <nav><a href="/dashboard">Dashboard</a> | <a href="/budget">Budget</a> | <a href="/expenses">Expenses</a> | <a href="/investments">Investments</a> | <a href="/logout">Log out</a></nav>
   <h1>Profile</h1>
 
   <!-- Header: initials, name, and "member since" (the date uses the user's chosen date format) -->
@@ -38,6 +38,9 @@
     <button type="submit">Save profile</button>
   </form>
   <p id="message"></p>
+
+  <!-- Cards & accounts (also on the Expenses page). Shared piece: _accounts_panel.html -->
+  {% include "_accounts_panel.html" %}
 
   <script>
     const form = document.getElementById("profile-form");
