@@ -251,7 +251,7 @@ def test_settings_defaults_and_options(client):
     assert body["settings"]["language"] == "en-US"
     assert body["settings"]["date_format"] == "MM/DD/YYYY"
     assert body["settings"]["week_start"] == "sunday"
-    assert [o["value"] for o in body["options"]["languages"]] == ["en-US", "es", "fr"]
+    assert [o["value"] for o in body["options"]["languages"]] == ["en-US", "en-GB", "es", "fr"]
     assert len(body["options"]["week_starts"]) == 7
 
 

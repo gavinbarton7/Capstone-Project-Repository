@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent          # the folder these files are in
 REPO_DATABASE_DIR = HERE.parent / "database"    # exists only in the team repo layout
 
 # Profile columns that were added to `users` after the first release
-USER_PROFILE_COLUMNS = ["phone", "birthday", "street_address", "city", "state", "zip_code"]
+USER_PROFILE_COLUMNS = ["phone", "birthday", "street_address", "city", "state", "zip_code", "photo"]
 
 # Columns added to existing tables after the first release: table -> [(column, definition)].
 # CREATE TABLE IF NOT EXISTS leaves an existing table alone, so a database file made
@@ -37,6 +37,10 @@ USER_PROFILE_COLUMNS = ["phone", "birthday", "street_address", "city", "state", 
 ADDED_COLUMNS = {
     "users": [(column, "TEXT") for column in USER_PROFILE_COLUMNS],
     "plaid_items": [("sync_cursor", "TEXT")],
+    "user_settings": [
+        ("email_notifications", "INTEGER DEFAULT 1"),
+        ("budget_alerts", "INTEGER DEFAULT 1"),
+    ],
     "expenses": [
         ("title", "TEXT"),
         ("tracked_account_id",

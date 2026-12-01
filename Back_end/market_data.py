@@ -3,7 +3,7 @@
 HOW IT WORKS
   1. WHICH funds are "top" is a fixed list below (TOP_FUNDS): the 5 largest ETFs and
      the 5 largest mutual funds by assets under management. Those rankings change
-     slowly, so they are reviewed by hand (LIST_REVIEWED) instead of fetched (for now)
+     slowly, so they are reviewed by hand (LIST_REVIEWED) instead of fetched.
   2. PRICES are looked up at most ONCE A DAY, the first time someone opens the
      Investments page that day, and saved in the `fund_quotes` table. Everyone else
      that day reads the saved copy.
@@ -48,10 +48,10 @@ RANKED_BY = "assets under management, largest first"
 LIST_REVIEWED = "2026-11-28"        # when a person last checked the rankings above
 
 # ---- built-in snapshot (used until the first live refresh, or when it fails) --------
-# ticker -> (price in dollars, change since the previous close in percent)
+# ticker -> (price in dollars, change since the previous close in percent).
 # Mutual fund values were read from stockanalysis.com on 2026-11-28 (the latest close
 # available that day). The ETFs have no snapshot price on purpose: no single trustworthy
-# source was available for all five, so they show "-" until a live refresh succeeds
+# source was available for all five, so they show "-" until a live refresh succeeds.
 SNAPSHOT_TAKEN = "2026-11-28"
 SNAPSHOT = {
     "VTSAX": (182.78, 0.38),

@@ -1,8 +1,8 @@
-"""Bank connection through Plaid (Sandbox): link a bank, then pull its transactions in as expenses
+"""Bank connection through Plaid (Sandbox): link a bank, then pull its transactions in as expenses.
 
 Needs `pip install plaid-python python-dotenv` and PLAID_CLIENT_ID / PLAID_SECRET
 (in the environment or a .env file). app.py leaves this file out automatically when the
-packages are missing, so the rest of the backend still runs without them
+packages are missing, so the rest of the backend still runs without them.
 
 Endpoints (all need a signed-in user, otherwise 401)
     POST /api/plaid/link-token       -> {link_token}    start Plaid Link in the browser
@@ -15,17 +15,17 @@ Endpoints (all need a signed-in user, otherwise 401)
                                      -> {added, modified, removed, skipped, items, errors}
 
 THE FLOW
-    1. The page asks /link-token, opens Plaid Link with it
-    2. The person picks a bank and logs in (Sandbox: user_good / pass_good)
-    3. Plaid Link gives the page a short-lived public_token -> POST it to /exchange-token
+    1. The page asks /link-token, opens Plaid Link with it.
+    2. The person picks a bank and logs in (Sandbox: user_good / pass_good).
+    3. Plaid Link gives the page a short-lived public_token -> POST it to /exchange-token.
     4. We swap it for a permanent access_token (kept in plaid_items), save the accounts
-       (tracked_accounts) and fetch the transactions (expenses)
-    5. Later: POST /sync fetches only what is new (plaid_sync.py explains the cursor)
+       (tracked_accounts) and fetch the transactions (expenses).
+    5. Later: POST /sync fetches only what is new (plaid_sync.py explains the cursor).
     Plaid has no way to call us on a laptop (webhooks), so new transactions only arrive
-    when /sync is called, e.g. by a "Refresh from bank" button
+    when /sync is called, e.g. by a "Refresh from bank" button.
 
 Where the logic lives: this file only talks to Plaid. What gets saved, and the rules for
-what counts as an expense, are in plaid_sync.py
+what counts as an expense, are in plaid_sync.py.
 
 The response of /exchange-token keeps the keys the React Bank accounts page already
 reads (item_id, accounts[].account_id/name/mask/subtype/current_balance ...) and adds
@@ -182,7 +182,7 @@ def exchange_token():
                 'currency': account['balances'].get('iso_currency_code')
             })
 
-        # Plaid Link tells the page the bank's name; fall back to asking Plaid
+        # Plaid Link tells the page the bank's name; fall back to asking Plaid.
         institution_name = data.get('institution_name') or _institution_name(access_token)
     except Exception as error:
         print('Plaid token exchange error:', error)
@@ -191,7 +191,7 @@ def exchange_token():
             'error': 'Unable to retrieve Plaid accounts'
         }), 500
 
-    # Save the bank connection and its accounts (up to the limit of 5 per person)
+    # Save the bank connection and its accounts (up to the limit of 5 per person).
     try:
         with db() as conn:
             linked = plaid_sync.save_link(
@@ -201,7 +201,7 @@ def exchange_token():
         return jsonify({'error': str(error)}), 409
 
     # First pull of transactions. Plaid can need a few seconds after linking, so an
-    # empty result is normal: "Refresh from bank" (/sync) picks the rest up later
+    # empty result is normal: "Refresh from bank" (/sync) picks the rest up later.
     sync, sync_error = None, None
     try:
         with db() as conn:

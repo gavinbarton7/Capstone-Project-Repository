@@ -1,0 +1,10 @@
+# Needed to run the backend (HTML pages + API, cards, cash expenses, Investments page):
+Flask>=3.0
+
+# Needed only for "Connect bank with Plaid" (the rest works without them; the terminal
+# then prints "Plaid: off" and the Connect button is hidden). Tested with 47.0.0.
+plaid-python>=47.0.0
+python-dotenv>=1.2.4
+
+# Only to run the tests:
+pytest>=8.0

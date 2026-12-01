@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS users (
     street_address TEXT,
     city           TEXT,
     state          TEXT,
-    zip_code       TEXT                          -- text so 02134 keeps its leading 0
+    zip_code       TEXT,                         -- text so 02134 keeps its leading 0
+    photo          TEXT                          -- profile picture as a data URL (JPG/PNG); NULL = show the initial
 ) STRICT;
 
 -- ---------------------------------------------------------------------------
@@ -35,9 +36,12 @@ CREATE TABLE IF NOT EXISTS users (
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS user_settings (
     user_id     INTEGER PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
-    language    TEXT    NOT NULL DEFAULT 'en-US',        -- 'en-US', 'es', 'fr'
+    language    TEXT    NOT NULL DEFAULT 'en-US',        -- 'en-US', 'en-GB', 'es', 'fr'
     date_format TEXT    NOT NULL DEFAULT 'MM/DD/YYYY',   -- or 'DD/MM/YYYY', 'YYYY-MM-DD'
-    week_start  TEXT    NOT NULL DEFAULT 'sunday'        -- 'sunday' ... 'saturday'
+    week_start  TEXT    NOT NULL DEFAULT 'sunday',       -- 'sunday' ... 'saturday'
+    email_notifications INTEGER DEFAULT 1,               -- 1 = on, 0 = off (saved only, sends nothing yet)
+    budget_alerts       INTEGER DEFAULT 1                -- 1 = on, 0 = off (saved only, sends nothing yet)
+    -- NEW SETTING? add its column here AND in ADDED_COLUMNS (db_connection.py), then see settings_routes.py
 ) STRICT;
 
 -- ---------------------------------------------------------------------------
@@ -174,10 +178,15 @@ CREATE TABLE IF NOT EXISTS categories (
 ) STRICT;
 
 INSERT OR IGNORE INTO categories (name) VALUES
-    ('Rent/Mortgage'),
-    ('Car'),
+    ('Groceries'),
+    ('Dining'),
+    ('Rent / Mortgage'),
     ('Utilities'),
-    ('Credit Cards');
+    ('Car'),
+    ('Credit Card'),
+    ('Shopping'),
+    ('Entertainment'),
+    ('Other');
 
 -- ---------------------------------------------------------------------------
 -- budgets  (UC-BUD-01, UC-BUD-03)

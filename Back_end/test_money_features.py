@@ -61,6 +61,7 @@ def add_card(client, name="Visa", **extra):
 
 
 def add_expense(client, title="Coffee", amount=4.5, **extra):
+    extra.setdefault("category", "Other")          # the category is required
     response = client.post("/api/expenses", json={"title": title, "amount": amount, **extra})
     assert response.status_code == 201, response.get_json()
     return response.get_json()["expense"]
@@ -187,8 +188,11 @@ def test_deleting_an_account_removes_its_expenses_but_not_cash(client):
 # =============================================================================
 def test_add_a_cash_expense_with_only_title_and_amount(client):
     expense = add_expense(client, "Haircut", 25)
-    assert expense["title"] == "Haircut" and expense["amount"] == 25.0 and expense["description"] is None
+    # `description` is the text people see; `title` is the same text; there is no extra note
+    assert expense["title"] == "Haircut" and expense["description"] == "Haircut" and expense["note"] is None
+    assert expense["amount"] == 25.0
     assert expense["date"] == TODAY and expense["category"] == "Other" and expense["source"] == "manual"
+    assert expense["source_label"] == "Manual"
     assert expense["account_id"] is None and expense["account_name"] == "Cash / other"
 
 
@@ -196,27 +200,31 @@ def test_optional_description_date_category_and_account(client):
     card = add_card(client, "Visa", last4="4242")
     expense = add_expense(client, "Dinner", "$1,234.50", description="Anniversary", date="2026-11-01",
                           category="Dining", account_id=card["id"])
-    assert expense["amount"] == 1234.5 and expense["description"] == "Anniversary" and expense["date"] == "2026-11-01"
+    # title + description both sent: the description becomes the longer note
+    assert expense["amount"] == 1234.5 and expense["note"] == "Anniversary" and expense["description"] == "Dinner"
+    assert expense["date"] == "2026-11-01"
     assert expense["category"] == "Dining" and expense["account_name"] == "Visa ...4242"
 
 
 @pytest.mark.parametrize(
     "body, fragment",
     [
-        ({"amount": 5}, "Title is required"),
-        ({"title": "  ", "amount": 5}, "Title is required"),
-        ({"title": "x" * 101, "amount": 5}, "too long"),
-        ({"title": "Gum"}, "Amount is required"),
-        ({"title": "Gum", "amount": 0}, "more than 0"),
-        ({"title": "Gum", "amount": -3}, "more than 0"),
-        ({"title": "Gum", "amount": "abc"}, "must be a number"),
-        ({"title": "Gum", "amount": 1.234}, "2 decimal"),
-        ({"title": "Gum", "amount": 2_000_000}, "too large"),
-        ({"title": "Gum", "amount": 5, "description": "x" * 501}, "too long"),
-        ({"title": "Gum", "amount": 5, "date": "2999-01-01"}, "not a valid date"),
-        ({"title": "Gum", "amount": 5, "date": "yesterday"}, "valid date"),
-        ({"title": "Gum", "amount": 5, "account_id": 999}, "your own"),
-        ({"title": "Gum", "amount": 5, "account_id": "abc"}, "your own"),
+        ({"amount": 5}, "Description is required"),
+        ({"title": "  ", "amount": 5}, "Description is required"),
+        ({"title": "x" * 101, "amount": 5, "category": "Other"}, "too long"),
+        ({"title": "Gum", "category": "Other"}, "Amount is required"),
+        ({"title": "Gum", "amount": 0, "category": "Other"}, "more than 0"),
+        ({"title": "Gum", "amount": -3, "category": "Other"}, "more than 0"),
+        ({"title": "Gum", "amount": "abc", "category": "Other"}, "must be a number"),
+        ({"title": "Gum", "amount": 1.234, "category": "Other"}, "2 decimal"),
+        ({"title": "Gum", "amount": 2_000_000, "category": "Other"}, "too large"),
+        ({"title": "Gum", "amount": 5, "description": "x" * 501, "category": "Other"}, "too long"),
+        ({"title": "Gum", "amount": 5, "date": "2999-01-01", "category": "Other"}, "not a valid date"),
+        ({"title": "Gum", "amount": 5, "date": "yesterday", "category": "Other"}, "valid date"),
+        ({"title": "Gum", "amount": 5, "account_id": 999, "category": "Other"}, "your own"),
+        ({"title": "Gum", "amount": 5, "account_id": "abc", "category": "Other"}, "your own"),
+        ({"title": "Gum", "amount": 5}, "Category is required"),
+        ({"title": "Gum", "amount": 5, "category": "Pets"}, "must be one of"),
     ],
 )
 def test_bad_expense_input_is_rejected(client, body, fragment):
@@ -227,7 +235,7 @@ def test_bad_expense_input_is_rejected(client, body, fragment):
 
 def test_cannot_use_someone_elses_account(app, client):
     theirs = add_card(sign_in(app, SAM), "Sam's card")
-    assert client.post("/api/expenses", json={"title": "x", "amount": 1, "account_id": theirs["id"]}).status_code == 400
+    assert client.post("/api/expenses", json={"title": "x", "amount": 1, "category": "Other", "account_id": theirs["id"]}).status_code == 400
 
 
 def test_list_totals_and_groups_are_exact_to_the_cent(client):
@@ -504,8 +512,8 @@ def test_linking_a_bank_saves_accounts_and_first_expenses(client, fake_plaid):
     assert accounts["Plaid Checking"]["institution_name"] == "First Platypus Bank"
 
     expenses = {e["title"]: e for e in client.get("/api/expenses").get_json()["expenses"]}
-    assert expenses["Starbucks"]["amount"] == 12.5 and expenses["Starbucks"]["category"] == "Food & drink"
-    assert expenses["Starbucks"]["description"] == "Starbucks #123" and expenses["Starbucks"]["source"] == "plaid"
+    assert expenses["Starbucks"]["amount"] == 12.5 and expenses["Starbucks"]["category"] == "Dining"
+    assert expenses["Starbucks"]["note"] == "Starbucks #123" and expenses["Starbucks"]["source_label"] == "Automated" and expenses["Starbucks"]["source"] == "plaid"
     assert expenses["Starbucks"]["account_name"] == "Plaid Credit Card ...3333"
     assert expenses["KROGER 123"]["account_name"] == "Plaid Checking ...0000"      # no merchant: the name is the title
 
@@ -728,8 +736,9 @@ def test_every_page_renders_and_links_to_investments(client, path):
 @pages
 def test_expenses_page_has_the_add_card_and_cash_expense_parts(client):
     html = client.get("/expenses").data.decode()
-    for fragment in ('id="no-accounts-banner"', 'id="add-expense-btn"', 'id="expense-form"', 'name="title"',
-                     'name="amount"', 'name="description"', 'id="account-form"', 'id="plaid-btn"', "Never enter your full card number"):
+    for fragment in ('id="no-accounts-banner"', 'id="add-expense-btn"', 'id="expense-form"', 'name="category"',
+                     'name="amount"', 'name="description"', 'name="date"', 'id="account-form"', 'id="plaid-btn"',
+                     "Never enter your full card number"):
         assert fragment in html, fragment
 
 

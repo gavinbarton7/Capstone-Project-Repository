@@ -3,15 +3,15 @@
 This file has NO Plaid library in it. plaid_routes.py talks to Plaid and hands plain
 Python dicts to the functions here, which only touch the database. That keeps the
 rules (what counts as an expense, how duplicates are avoided, the 5-account limit)
-in one place that can be tested without a Plaid account
+in one place that can be tested without a Plaid account.
 
 WHAT HAPPENS
   save_link()   after a person connects a bank: remember the bank connection
                 (plaid_items) and turn its accounts into tracked_accounts, up to
-                the limit of 5 per person
+                the limit of 5 per person.
   sync_item()   ask Plaid "what is new since last time?" (a bookmark called the
                 cursor is kept in plaid_items.sync_cursor) and apply the changes to
-                the expenses table: added, modified and removed transactions
+                the expenses table: added, modified and removed transactions.
 
 WHICH TRANSACTIONS BECOME EXPENSES
   Plaid shows money going OUT as a positive amount and money coming IN as negative.
@@ -22,13 +22,13 @@ WHICH TRANSACTIONS BECOME EXPENSES
     - accounts that are not tracked (the person removed them, or the 5-account limit)
     - amounts not in US dollars
   A transaction is stored once: Plaid's transaction id is unique in the database, so
-  syncing twice never duplicates anything
+  syncing twice never duplicates anything.
 
 SECURITY NOTE
   plaid_items.access_token lets anyone holding it read that person's bank data. It is
   stored as plain text for now (Plaid SANDBOX tokens only). Before real bank data is
   ever used, encrypt it inside store_access_token()/read_access_token() below: those
-  two functions are the only places that touch it
+  two functions are the only places that touch it.
 """
 
 import re
@@ -39,21 +39,23 @@ from validation import MAX_TRACKED_ACCOUNTS
 
 MAX_PAGES = 50      # safety stop so a bad cursor can never loop forever
 
-# Plaid's "primary" categories -> the names shown to people
+# Plaid's categories -> the nine categories the app uses (validation.EXPENSE_CATEGORIES).
+# Looked up by the detailed category first, then the primary one, else "Other".
+# (A credit card PAYMENT is skipped on purpose, see SKIP_DETAILED: the purchases are
+# already counted, so the "Credit Card" category is for expenses typed in by hand.)
+DETAILED_CATEGORY_NAMES = {
+    "FOOD_AND_DRINK_GROCERIES": "Groceries",
+    "RENT_AND_UTILITIES_RENT": "Rent / Mortgage",
+    "LOAN_PAYMENTS_MORTGAGE_PAYMENT": "Rent / Mortgage",
+    "LOAN_PAYMENTS_CAR_PAYMENT": "Car",
+}
 CATEGORY_NAMES = {
-    "BANK_FEES": "Bank fees",
     "ENTERTAINMENT": "Entertainment",
-    "FOOD_AND_DRINK": "Food & drink",
+    "FOOD_AND_DRINK": "Dining",
     "GENERAL_MERCHANDISE": "Shopping",
-    "GENERAL_SERVICES": "Services",
-    "GOVERNMENT_AND_NON_PROFIT": "Government & non-profit",
-    "HOME_IMPROVEMENT": "Home",
-    "LOAN_PAYMENTS": "Loan payments",
-    "MEDICAL": "Medical",
-    "PERSONAL_CARE": "Personal care",
-    "RENT_AND_UTILITIES": "Rent & utilities",
-    "TRANSPORTATION": "Transportation",
-    "TRAVEL": "Travel",
+    "HOME_IMPROVEMENT": "Shopping",
+    "RENT_AND_UTILITIES": "Utilities",
+    "TRANSPORTATION": "Car",
 }
 DEFAULT_CATEGORY = "Other"
 SKIP_PRIMARY = {"INCOME", "TRANSFER_IN", "TRANSFER_OUT"}
@@ -212,7 +214,8 @@ def expense_from_transaction(tx):
         "description": name[:500] if merchant and name and name != merchant else None,
         "cents": cents,
         "date": day,
-        "category": CATEGORY_NAMES.get(primary, DEFAULT_CATEGORY),
+        "category": (DETAILED_CATEGORY_NAMES.get(detailed)
+                     or CATEGORY_NAMES.get(primary, DEFAULT_CATEGORY)),
     }
 
 

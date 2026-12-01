@@ -1,4 +1,4 @@
-"""Cards & accounts a person tracks (shown on the Expenses page AND the Profile page)
+"""Cards & accounts a person tracks (shown on the Expenses page AND the Profile page).
 
 Endpoints (all need a signed-in user, otherwise 401)
     GET    /api/accounts          -> {accounts: [...], limit, remaining, plaid_available}
@@ -14,10 +14,10 @@ An account is
       source   "manual" (typed in) | "plaid" (linked through a bank, see plaid_routes.py)
 
 A person can track at most 5 (MAX_TRACKED_ACCOUNTS in validation.py; manual and Plaid
-accounts count together). The database also enforces it with a trigger
+accounts count together). The database also enforces it with a trigger.
 
 SAFETY: this app does not store card numbers, expiry dates or CVV codes. "last4" is
-the only card digits kept, and anything longer is rejected on purpose
+the only card digits kept, and anything longer is rejected on purpose.
 
 POST body (names in brackets are also accepted)
     name                     required, max 60 characters, e.g. "Chase Sapphire"
@@ -71,6 +71,10 @@ def account_json(row):
         "balance": None if row["balance_cents"] is None else row["balance_cents"] / 100,
         "source": row["source"],
         "institution_name": row["institution_name"],
+        # The same values under the names the React bank pages read (they were made for Plaid)
+        "current_balance": None if row["balance_cents"] is None else row["balance_cents"] / 100,
+        "subtype": row["kind"].replace("_", " "),     # checking | savings | credit card
+        "mask": row["last4"],
     }
 
 
@@ -195,7 +199,7 @@ def update_account(account_id):
         if not changes:
             return jsonify(error="Nothing to update."), 400
 
-        # Column names come from the fixed keys above, never from user input
+        # Column names come from the fixed keys above, never from user input.
         set_clause = ", ".join(f"{column} = ?" for column in changes)
         conn.execute(
             f"UPDATE tracked_accounts SET {set_clause} WHERE tracked_account_id = ? AND user_id = ?",
@@ -221,7 +225,7 @@ def delete_account(account_id):
             (account_id, user_id),
         )
         # If that was the last account of a linked bank, forget the bank link as well so
-        # it is not kept and synched for nothing
+        # it is not kept (and synced) for nothing.
         if current["item_id"] is not None:
             still_used = conn.execute(
                 "SELECT 1 FROM tracked_accounts WHERE item_id = ?", (current["item_id"],)

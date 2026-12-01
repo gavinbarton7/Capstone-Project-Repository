@@ -1,34 +1,45 @@
 """Expenses: what a person spent, from their linked bank/cards (Plaid) AND what they
-add by hand (cash)
+add by hand (cash, anything not on a card).
 
 Endpoints (all need a signed-in user, otherwise 401)
-    GET    /api/expenses          list + totals           -> {expenses, total, count, by_account, has_accounts}
+    GET    /api/expenses          list + totals           -> {expenses, total, count, summary, by_account, has_accounts}
     POST   /api/expenses          add one by hand          -> 201 {expense}
     DELETE /api/expenses/<id>     delete one added by hand -> {ok: true}
                                   (bank transactions cannot be deleted here: they come from the bank)
 
 An expense is
-    {id, title, description, amount, date, date_display, category,
-     account_id, account_name, source}
+    {id, description, title, note, amount, date, date_display, category,
+     account_id, account_name, source, source_label}
+      description   what it was for ("Haircut", "Trader Joe's"). `title` is the same text
+      note          an extra longer note, or null (only when `title` AND `description`
+                    were both sent when it was added, or the bank gave one)
+      category      always one of the nine names in validation.EXPENSE_CATEGORIES
       amount        dollars, always above 0 (e.g. 4.5)
       date          YYYY-MM-DD as stored;  date_display is the same date in the
                     user's chosen date format (Settings)
       account_id    id of one of the person's tracked cards/accounts, or null for cash
       account_name  e.g. "Chase Sapphire ...1234", or "Cash / other" when account_id is null
       source        "manual" (added by hand) or "plaid" (from the bank)
+      source_label  "Manual" or "Automated" (what the Recent expenses list shows)
+
+`summary` (the three boxes at the top of the Expenses page)
+    {total_spent, total_expenses, top_categories: [...], top_category: "Dining, Car"}
+      With no expenses: 0, 0, [] and "" (the boxes stay blank). A tie shows EVERY tied
+      category, in the order of the category list.
 
 GET filters (all optional, in the URL):  /api/expenses?account_id=3&from=2026-11-01&to=2026-11-30
     account_id   a tracked account's id, or "none" for cash / not on a card
     from, to     YYYY-MM-DD (inclusive)
-    limit, offset  paging; limit defaults to 100 (max 500). Totals cover ALL matches, not just this page
+    limit, offset  paging; limit defaults to 100 (max 500). Totals cover ALL matches, not just this page.
 
 POST body (names in brackets are also accepted)
-    title [name]          required, max 100 characters       e.g. "Haircut"
+    description [title, name]   required, max 100 characters   e.g. "Haircut"
     amount                required, dollars above 0, up to 2 decimals  e.g. 25 or "25.50" or "$25.50"
-    description [note]    optional, max 500 characters
+    category              required, one of the nine categories (any capitalization)
     date                  optional YYYY-MM-DD, defaults to today, cannot be in the future
+    note                  optional longer text, max 500 characters. (If you send both `title`
+                          and `description`, `description` is treated as this note)
     account_id            optional, one of your own cards/accounts (leave out for cash)
-    category              optional, defaults to "Other"
 """
 
 from datetime import date
@@ -40,8 +51,10 @@ from auth import json_body, login_required
 from db_connection import db
 from settings_routes import format_date, get_settings
 from validation import (
+    EXPENSE_CATEGORIES,
     MAX_EXPENSE_DOLLARS,
     pick,
+    validate_category,
     validate_description,
     validate_iso_date,
     validate_money,
@@ -50,7 +63,6 @@ from validation import (
 
 expenses_bp = Blueprint("expenses", __name__, url_prefix="/api/expenses")
 
-DEFAULT_CATEGORY = "Other"
 CASH_LABEL = "Cash / other"
 MAX_PAGE_SIZE = 500
 
@@ -64,11 +76,13 @@ SELECT_EXPENSE = (
 
 
 def expense_json(row, date_format):
+    # older rows have no title: fall back to the note, then the category
+    main_text = row["title"] or row["description"] or row["category"]
     return {
         "id": row["expense_id"],
-        # older rows have no title: fall back to the note, then the category
-        "title": row["title"] or row["description"] or row["category"],
-        "description": row["description"],
+        "description": main_text,
+        "title": main_text,
+        "note": row["description"] if row["title"] else None,
         "amount": row["amount_cents"] / 100,
         "date": row["expense_date"],
         "date_display": format_date(row["expense_date"], date_format),
@@ -79,7 +93,21 @@ def expense_json(row, date_format):
             if row["tracked_account_id"] is not None else CASH_LABEL
         ),
         "source": row["source"],
+        "source_label": "Automated" if row["source"] == "plaid" else "Manual",
     }
+
+
+def top_categories(rows):
+    """[(category, cents), ...] -> every category tied for the highest total, in the
+    order of EXPENSE_CATEGORIES. No rows -> []."""
+    totals = {}
+    for name, cents in rows:
+        totals[name] = totals.get(name, 0) + cents
+    if not totals:
+        return []
+    best = max(totals.values())
+    order = {name: i for i, name in enumerate(EXPENSE_CATEGORIES)}
+    return sorted((n for n, c in totals.items() if c == best), key=lambda n: order.get(n, 99))
 
 
 def _int_arg(name, default, low, high):
@@ -144,14 +172,27 @@ def list_expenses():
             f" WHERE {where_sql} GROUP BY e.tracked_account_id ORDER BY cents DESC",
             params,
         ).fetchall()
+        category_rows = conn.execute(
+            "SELECT c.name, SUM(e.amount_cents) FROM expenses e "
+            "  JOIN categories c ON c.category_id = e.category_id "
+            f" WHERE {where_sql} GROUP BY c.name",
+            params,
+        ).fetchall()
         has_accounts = conn.execute(
             "SELECT 1 FROM tracked_accounts WHERE user_id = ? LIMIT 1", (user_id,)
         ).fetchone() is not None
 
+    top = top_categories([(r[0], r[1]) for r in category_rows])
     return jsonify(
         expenses=[expense_json(r, date_format) for r in rows],
         total=total_cents / 100,
         count=count,
+        summary={
+            "total_spent": total_cents / 100,
+            "total_expenses": count,
+            "top_categories": top,
+            "top_category": ", ".join(top),
+        },
         by_account=[
             {
                 "account_id": g_["tracked_account_id"],
@@ -170,15 +211,18 @@ def create_expense():
     data = json_body()
     user_id = g.user["user_id"]
 
-    title, error1 = validate_title(pick(data, "title", "name"), "Title")
-    cents, error2 = validate_money(pick(data, "amount"), "Amount", max_dollars=MAX_EXPENSE_DOLLARS)
-    description, error3 = validate_description(pick(data, "description", "note"))
-    day, error4 = validate_iso_date(pick(data, "date", "expense_date"))
-    category = DEFAULT_CATEGORY
-    if pick(data, "category") not in (None, ""):
-        category, error5 = validate_title(pick(data, "category"), "Category", 50)
+    # `description` is the text people see. A client that also sends `title` (the older
+    # form) gets `description` kept as the longer note instead.
+    title_in, note_in = pick(data, "title", "name"), pick(data, "description", "note")
+    if isinstance(title_in, str) and title_in.strip():
+        main_text, note_text = title_in, note_in
     else:
-        error5 = None
+        main_text, note_text = note_in, None
+    title, error1 = validate_title(main_text, "Description")
+    cents, error2 = validate_money(pick(data, "amount"), "Amount", max_dollars=MAX_EXPENSE_DOLLARS)
+    description, error3 = validate_description(note_text)
+    day, error4 = validate_iso_date(pick(data, "date", "expense_date"))
+    category, error5 = validate_category(pick(data, "category"))
     error = error1 or error2 or error3 or error4 or error5
     if error:
         return jsonify(error=error), 400

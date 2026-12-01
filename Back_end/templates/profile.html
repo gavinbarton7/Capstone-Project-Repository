@@ -1,19 +1,35 @@
 <!DOCTYPE html>
 <html>
-<head><title>Profile</title></head>
+<head>
+  <title>Profile</title>
+  <style>
+    .header { display: flex; align-items: center; gap: 16px; margin: 14px 0; }
+    #avatar { width: 80px; height: 80px; border-radius: 50%; background: #2d7d46; color: #fff; font-size: 34px;
+              display: flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
+    #avatar img { width: 100%; height: 100%; object-fit: cover; }
+    #profile-form label { display: inline-block; margin: 6px 12px 6px 0; }
+  </style>
+</head>
 <body>
-  <nav> <a href="/profile">Profile</a> | <a href="/setting">Setting</a></nav>
-  <nav><a href="/dashboard">Dashboard</a> | <a href="/budget">Budget</a> | <a href="/expenses">Expenses</a> | <a href="/investments">Investments</a> | <a href="/logout">Log out</a></nav>
+  {% include "_nav.html" %}
   <h1>Profile</h1>
 
-  <!-- Header: initials, name, and "member since" (the date uses the user's chosen date format) -->
-  <div>
-    <strong id="initials">{{ (user.first_name[0] ~ user.last_name[0]) | upper }}</strong>
-    <h2 id="full-name">{{ user.first_name }} {{ user.last_name }}</h2>
-    <p>Owner &middot; Personal account &middot; Member since {{ user.created_at | fmt_date }}</p>
-    <!-- "Change photo" button: not wired to the backend yet -->
+  <!-- Header: the picture (the first-name initial until one is chosen), the real name,
+       and "member since" (the date uses the user's chosen date format) -->
+  <div class="header">
+    <div id="avatar"></div>
+    <div>
+      <h2 id="full-name">{{ user.first_name }} {{ user.last_name }}</h2>
+      <p>Owner &middot; Personal account &middot; Member since {{ user.created_at | fmt_date }}</p>
+      <!-- Change photo: pick a JPG or PNG from the computer. It is shown right away, and
+           saved with the rest when "Save profile" is pressed. -->
+      <input type="file" id="photo-input" accept="image/png,image/jpeg" hidden>
+      <button type="button" id="change-photo-btn">Change photo</button>
+      <button type="button" id="remove-photo-btn" hidden>Remove photo</button>
+    </div>
   </div>
 
+  <!-- Nothing here is saved until Save profile is pressed -->
   <form id="profile-form">
     <h3>Personal details</h3>
     <p>Used on statements and for verifying your identity.</p>
@@ -45,14 +61,78 @@
   <script>
     const form = document.getElementById("profile-form");
     const message = document.getElementById("message");
+    const avatar = document.getElementById("avatar");
+    const photoInput = document.getElementById("photo-input");
+    const removeBtn = document.getElementById("remove-photo-btn");
 
-    // Cancel: reload the page so the inputs go back to what is saved
-    document.getElementById("cancel-btn").addEventListener("click", () => location.reload());
+    let firstName = {{ user.first_name | tojson }};
+    let photo = null;           // the picture as a data URL, or null (= show the initial)
+    let savedPhoto = null;      // what is saved on the server (Cancel goes back to it)
+
+    function showAvatar() {
+      avatar.replaceChildren();
+      if (photo) {
+        const img = document.createElement("img");
+        img.src = photo; img.alt = "Profile picture";
+        avatar.append(img);
+      } else {
+        avatar.textContent = (firstName[0] || "?").toUpperCase();
+      }
+      removeBtn.hidden = !photo;
+    }
+    showAvatar();
+
+    // The picture is only fetched here (not put in the page) because it is large
+    fetch("/api/profile").then(r => r.json()).then(data => {
+      photo = savedPhoto = data.profile.photo;
+      showAvatar();
+    });
+
+    // Shrink the picked file to at most 256 px so it is small enough to save, then keep it as a data URL
+    function shrink(file) {
+      return new Promise((resolve, reject) => {
+        if (!["image/png", "image/jpeg"].includes(file.type)) return reject(new Error("Please choose a JPG or PNG picture."));
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read that file."));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("That file is not a picture."));
+          img.onload = () => {
+            const scale = Math.min(1, 256 / Math.max(img.width, img.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL(file.type === "image/png" ? "image/png" : "image/jpeg", 0.9));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.getElementById("change-photo-btn").addEventListener("click", () => photoInput.click());
+    photoInput.addEventListener("change", async () => {
+      const file = photoInput.files[0];
+      photoInput.value = "";                       // lets the same file be picked again later
+      if (!file) return;
+      try {
+        photo = await shrink(file);
+        message.textContent = "Press Save profile to keep this picture.";
+        showAvatar();
+      } catch (error) {
+        message.textContent = error.message;
+      }
+    });
+    removeBtn.addEventListener("click", () => { photo = null; showAvatar(); message.textContent = "Press Save profile to remove the picture."; });
+
+    // Cancel: put every input and the picture back to what is saved
+    document.getElementById("cancel-btn").addEventListener("click", () => { photo = savedPhoto; location.reload(); });
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      // Every input is sent. A blank optional field clears the saved value.
-      const body = Object.fromEntries(new FormData(form));
+      // Every input is sent (and the picture). A blank optional field clears the saved value.
+      const body = { ...Object.fromEntries(new FormData(form)), photo };
       const res = await fetch("/api/profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
@@ -63,10 +143,11 @@
         message.textContent = data.error || "Could not save.";
         return;
       }
-      // The saved profile comes back as {user: {...}}. Update the header with it.
       const saved = data.user;
+      firstName = saved.first_name;
+      savedPhoto = photo = saved.photo;
       document.getElementById("full-name").textContent = saved.first_name + " " + saved.last_name;
-      document.getElementById("initials").textContent = (saved.first_name[0] + saved.last_name[0]).toUpperCase();
+      showAvatar();
       message.textContent = "Saved!";
     });
   </script>

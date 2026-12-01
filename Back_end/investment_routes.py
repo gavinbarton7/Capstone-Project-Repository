@@ -1,4 +1,4 @@
-"""Investments page: the top 5 ETFs and top 5 mutual funds
+"""Investments page: the top 5 ETFs and top 5 mutual funds.
 
 Endpoint (needs a signed-in user, otherwise 401)
     GET /api/investments/top-funds
@@ -17,10 +17,13 @@ Endpoint (needs a signed-in user, otherwise 401)
                      "snapshot" (built-in numbers), "unavailable" (no price at all)
 
 Prices are fetched at most once a day. How, and what happens when that fails, is
-explained at the top of market_data.py
+explained at the top of market_data.py.
 
-Note: the `investments` TABLE (a person's own holdings) is a different thing and has no
-endpoint yet. This is general market information, the same for everyone
+    GET /api/plaid/investments
+        -> {investments: [{id, name, type, symbol, value}]}   the person's OWN holdings
+           (the `investments` table), which the React Investments page reads. Empty for now.
+
+The top-funds list is general market information, the same for everyone.
 """
 
 from flask import Blueprint, g, jsonify
@@ -31,6 +34,28 @@ from db_connection import db
 from settings_routes import format_date, get_settings
 
 investments_bp = Blueprint("investments", __name__, url_prefix="/api/investments")
+
+# The React Investments page asks /api/plaid/investments for the person's OWN holdings.
+# It is a separate blueprint so it exists even when plaid_routes.py (and the plaid
+# packages) are not installed.
+holdings_bp = Blueprint("holdings", __name__, url_prefix="/api/plaid")
+
+
+@holdings_bp.get("/investments")
+@login_required
+def my_investments():
+    """-> {investments: [{id, name, type, symbol, value}]}  the rows of the `investments`
+    table (value in dollars). Empty list until a person has holdings."""
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT investment_id, type, ticker, value_cents FROM investments"
+            " WHERE user_id = ? ORDER BY investment_id", (g.user["user_id"],),
+        ).fetchall()
+    return jsonify(investments=[
+        {"id": r["investment_id"], "name": r["ticker"], "type": r["type"],
+         "symbol": r["ticker"], "value": r["value_cents"] / 100}
+        for r in rows
+    ])
 
 
 @investments_bp.get("/top-funds")

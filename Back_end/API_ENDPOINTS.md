@@ -1,13 +1,16 @@
 # Cache Money Backend
 
-A Flask + SQLite backend that works **two ways from the same files**:
+A Flask + SQLite backend that works **three ways from the same files**:
 
 | Mode | What you get | How |
 |---|---|---|
 | **Backend only** | The plain HTML pages in `templates/` (sign up, login, dashboard, profile, settings, ...) plus the JSON API. No React needed. | `python app.py`, then open http://127.0.0.1:8000 |
 | **With the React frontend** | The JSON API only. The Vite dev server forwards every `/api/...` request to port 8000. | `python backend/app.py` in the repo, plus `npm run dev` in `frontend` |
+| **One server (React built)** | The real React site **and** the API from one command and one port. | `cd frontend && npm run build`, then `python backend/app.py`, open http://127.0.0.1:8000 |
 
-Nothing has to be switched by hand. The HTML pages are served only when a `templates/` folder exists next to `app.py` (or `SERVE_HTML_PAGES=1`), and Plaid is loaded only when `plaid_routes.py` and its packages are there.
+Nothing has to be switched by hand. If a built React site exists (`../frontend/dist`) it is served; otherwise the HTML pages are served when a `templates/` folder exists next to `app.py` (or `SERVE_HTML_PAGES=1`). Plaid is loaded only when `plaid_routes.py` and its packages are there.
+
+**The team's React pages as they are today need the optional `wip_frontend/` version to save through the backend** (see "Using this from the React frontend"): before it, the Dashboard, Expenses, Bank accounts and Settings pages kept their data in the browser's `localStorage` and never called the backend.
 
 ## What each file does
 
@@ -18,8 +21,10 @@ Nothing has to be switched by hand. The HTML pages are served only when a `templ
 | `validation.py` | The rules for names, email, password, phone, ZIP, birthday. Change a rule here once and it applies everywhere. |
 | `auth.py` | Sign up, log in, log out, "who am I?", and `@login_required`. Used by both the JSON API and the HTML pages, so there is one sign-in system. |
 | `profile_routes.py` | Profile details, address, **changing the email**, password, delete account. |
-| `settings_routes.py` | Language, date format, week start. Also the `format_date` helper for showing dates. |
-| `budget_routes.py` | Budget plans. |
+| `settings_routes.py` | Language, date format, week start, the two notification switches. Also the `format_date` helper for showing dates. Has a commented template for adding a new setting. |
+| `budget_routes.py` | The older "list of budgets with free titles" API (`/api/budgets`). Still works. |
+| `dashboard_routes.py` | **New.** Everything on the Dashboard in one call (`GET /api/dashboard`) and the monthly budget plan (`/api/budget`: New budget / Save budget). |
+| `spa.py` | **New.** Serves the built React site from this same server (optional). |
 | `accounts_routes.py` | The credit cards / accounts a person tracks (max 5). Used by the Expenses and Profile pages. |
 | `expense_routes.py` | Expenses: from the bank (Plaid) and added by hand (cash). |
 | `investment_routes.py` | The Investments page: top 5 ETFs and top 5 mutual funds. |
@@ -29,7 +34,7 @@ Nothing has to be switched by hand. The HTML pages are served only when a `templ
 | `plaid_sync.py` | Saves what Plaid returns (accounts and transactions) and holds the rules for what counts as an expense. No Plaid library in it, so it is fully testable. |
 | `schema.sql` | The database tables. |
 | `templates/` | The plain HTML pages. |
-| `test_backend.py`, `test_money_features.py` | Automatic tests (157 of them). They can sit next to `app.py` or in a `tests/` folder. |
+| `test_backend.py`, `test_money_features.py`, `test_dashboard_features.py` | Automatic tests (225 of them). They can sit next to `app.py` or in a `tests/` folder. |
 
 Every `.py` file starts with a comment block explaining what it does, and each function has a short description.
 
@@ -53,6 +58,13 @@ python backend/app.py                 # API on http://localhost:8000
 cd frontend && npm install && npm run dev
 ```
 
+**One server, real React site** (repo root; no `npm run dev` needed):
+```
+cd frontend && npm install && npm run build && cd ..
+python backend/app.py                 # open http://127.0.0.1:8000
+```
+Rebuild (`npm run build`) after changing React code. `SERVE_FRONTEND=0` turns this off even when a build exists, and `FRONTEND_DIST=path` points at a build somewhere else (see `spa.py`).
+
 **Settings** (environment variables, all optional; on Windows: `set NAME=value` before `python app.py`):
 
 | Variable | Meaning |
@@ -60,6 +72,8 @@ cd frontend && npm install && npm run dev
 | `PORT` | Port to listen on. Default `8000` (the frontend's `vite.config.js` expects 8000). |
 | `FLASK_DEBUG` | `0` turns off the auto-restart / debug mode. Default is on. |
 | `SERVE_HTML_PAGES` | `0` = API only, `1` = force the pages on. Default: on if `templates/` exists. |
+| `SERVE_FRONTEND` | `0` = do not serve a built React site even if `frontend/dist` exists. |
+| `FRONTEND_DIST` | Folder of the built React site, when it is not `../frontend/dist`. |
 | `CACHE_MONEY_DB` | Use a different database file. |
 | `COOKIE_SECURE` | `1` marks the sign-in cookie HTTPS-only (use when deployed). |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | Plaid keys (repo only), usually in a `.env` file. |
@@ -94,14 +108,15 @@ No `SECRET_KEY` is needed any more: sign-in uses a random token stored in the da
 | GET | `/login` | No | Login page. With `?created=1` the template gets `message` ("Account created! Please log in."). Signed in already: redirects to `/dashboard`. |
 | POST | `/login` | No | Form: `email`, `password`, optional `remember_me` checkbox. Success: sets the cookie and redirects to `/dashboard`. Wrong email **or** password: the page is shown again with `error` = "Incorrect email or password." and `form.email`, status `401` (same message for both on purpose). Sending JSON works like `POST /api/auth/login`. |
 | GET or POST | `/logout` | No | Ends the session, redirects to `/`. |
-| GET | `/dashboard` | Yes | `dashboard.html`: greeting with the user's name, budgets. |
-| GET | `/budget` | Yes | `budget.html` |
-| GET | `/profile` | Yes | `profile.html`: name, email, phone, birthday, address (saves through `PUT /api/profile`) and a **Cards & accounts** section (the same panel as on the Expenses page). |
-| GET | `/setting` | Yes | `setting.html`: language, date format, week start (each dropdown saves by itself), **Account email** box, log out. |
-| GET | `/expenses` | Yes | `expenses.html`: the expense list with a filter by card/account and totals, the **Cards & accounts** panel (with a prompt to add a card when there is none), **Add cash expense** (title, amount, optional description), **Connect bank with Plaid** and **Refresh from bank**. |
+| GET | `/dashboard` | Yes | `dashboard.html`: month + year and **New budget** (9 boxes, Cancel / Save budget), total connected bank assets with Bank accounts / Savings / connected count, **Expense budget plans** (monthly spending `$x/$total`, left to spend, a bar per category), **Recent transactions** (5, with View all) and the 6-month **Monthly spending** chart. |
+| GET | `/budget` | Yes | `budget.html` (the older free-form budget boxes; no longer in the menu). |
+| GET | `/profile` | Yes | `profile.html`: picture (first-name initial until one is chosen) + real name, **Change photo** (JPG/PNG), first/last name, email, phone, birthday, street, city, state, ZIP. **Nothing is saved until Save profile** (it also saves the picture). Plus the **Cards & accounts** panel. |
+| GET | `/setting` | Yes | `setting.html` with three tabs: **General** (language, date format, week starts on; each dropdown saves by itself; Account email; log out), **Notifications** (two on/off slides, saved but they send nothing yet) and **Connected bank** (the connected accounts and **Manage accounts**). |
+| GET | `/accounts` | Yes | `accounts.html`: **Bank accounts**: the Cards & accounts panel, Connect bank with Plaid, and the total of checking + savings. |
+| GET | `/expenses` | Yes | `expenses.html`: the three boxes (Total spent, Total expenses, Top category), **Add Expense** (description, amount, **category (required)**, date; Cancel / Save expense), **Recent expenses** (description, category, date, source Manual/Automated, account, amount, Delete), the account filter and the Cards & accounts panel, Connect bank with Plaid / Refresh from bank. |
 | GET | `/investments` | Yes | `investments.html`: the top 5 ETFs and top 5 mutual funds. |
 
-Template and field names are the constants at the top of `pages.py`, so renaming a page or an input is a one-line change.
+Every signed-in page shares one menu: `templates/_nav.html`. Template and field names are the constants at the top of `pages.py`, so renaming a page or an input is a one-line change.
 
 ## Auth API (`auth.py`)
 
@@ -125,13 +140,14 @@ Rules: first and last name required (max 50 characters), valid email (saved in l
 | `street_address` | Optional, max 100. Letters, numbers, spaces and `. , # ' / -`. |
 | `city`, `state` | Optional, max 50. Same characters. |
 | `zip_code` | Optional. **Numbers only, 5 digits.** Saved as text so `02134` keeps its 0. |
+| `photo` | Optional. The picture as a data URL (`data:image/png;base64,...`), **JPG or PNG only**, at most 500,000 characters (about 370 KB). The bytes are checked to really be a PNG/JPEG. `""` or `null` removes it (the initial shows again). |
 
 Optional fields: send `""` or `null` to clear the saved value.
 
 | Method | Path | Sign-in needed | What it does |
 |---|---|---|---|
-| GET | `/api/profile` | Yes | `{ user }` with all fields above, plus `created_at_display` and `birthday_display` (dates in the user's chosen format), and the form-style names `firstName`, `lastName`, `street`, `zip`. |
-| PUT or PATCH | `/api/profile` | Yes | Updates any of the fields. Send only what changed. Nothing is saved unless every field sent is valid. Returns `{ user }`. `400` with a message for an invalid value or nothing sent, `409` if the email belongs to someone else. |
+| GET | `/api/profile` | Yes | `{ user, profile }`. `user`: all fields above, plus `created_at_display` and `birthday_display` (dates in the user's chosen format), and the form-style names `firstName`, `lastName`, `street`, `zip`. `profile`: the shape the React Profile page reads: `first_name, last_name, email, phone, birthday, street, city, state, zip, photo, member_since` (empty text instead of `null`; `photo` is `null` when there is none). |
+| PUT or PATCH | `/api/profile` | Yes | Updates any of the fields. Send only what changed (the React page sends all of them). Nothing is saved unless every field sent is valid. Returns `{ user, profile }`. `400` with a message for an invalid value or nothing sent, `409` if the email belongs to someone else. |
 | POST or PUT | `/api/profile/password` | Yes | Body: `password` (current) and `new_password`. `400` if the new one is under 8 characters, `403` if the current one is wrong. Signs out every **other** device. Returns `{ ok: true }`. |
 | DELETE | `/api/profile` | Yes | Body: `{ "password": "..." }`. `403` if wrong. Deletes the account and everything it owns (sessions, settings, budgets, expenses, bank items), signs out, returns `{ ok: true }`. |
 
@@ -141,15 +157,17 @@ Optional fields: send `""` or `null` to clear the saved value.
 
 | Setting | Allowed values | Default | Effect today |
 |---|---|---|---|
-| `language` | `en-US` (English (US)), `es` (Spanish), `fr` (French) | `en-US` | **Saved only.** Spanish and French can be chosen, nothing changes yet. |
+| `language` | `en-US` (English (US)), `en-GB` (English (UK)), `es` (Spanish), `fr` (French) | `en-US` | **Saved only.** Nothing changes yet. |
 | `date_format` | `MM/DD/YYYY`, `DD/MM/YYYY`, `YYYY-MM-DD` | `MM/DD/YYYY` | **Works now** (see below). |
 | `week_start` | `sunday` ... `saturday` (7 options) | `sunday` | **Saved only.** Nothing changes yet. |
+| `email_notifications` | `true` / `false` | `true` | **Saved only.** The Notifications slide. Sends nothing yet. |
+| `budget_alerts` | `true` / `false` | `true` | **Saved only.** The Notifications slide. Sends nothing yet. |
 
-Values may be written the way the React form writes them: `"English (US)"` or `en-US`, `"Monday"` or `monday`.
+Values may be written the way the React form writes them: `"English (US)"` or `en-US`, `"Monday"` or `monday`, `weekStartsOn`, `emailNotifications`, `budgetAlerts`. A switch must be a real `true` / `false` (anything else is `400`).
 
 | Method | Path | Sign-in needed | What it does |
 |---|---|---|---|
-| GET | `/api/settings` | Yes | `{ settings: { language, language_label, date_format, week_start, week_start_label }, options: { languages, date_formats, week_starts } }`. Each option is `{ value, label }`, so dropdowns can be built from it. |
+| GET | `/api/settings` | Yes | `{ settings: { language, language_label, date_format, week_start, week_start_label, week_starts_on, email_notifications, budget_alerts }, options: { languages, date_formats, week_starts } }`. Each option is `{ value, label }`, so dropdowns can be built from it. |
 | PUT or PATCH | `/api/settings` | Yes | Change one or more, e.g. `{ "date_format": "DD/MM/YYYY" }`. Returns the same shape as GET. `400` for a value that is not allowed, or nothing sent. |
 
 **Date format.** Dates are stored as `YYYY-MM-DD`; the setting only changes how they are *shown*. HTML pages use `{{ date | fmt_date }}`. The API sends ready-made `created_at_display` and `birthday_display`. Any new endpoint that sends dates for display should do the same:
@@ -161,7 +179,43 @@ display = format_date(row["expense_date"], fmt)
 ```
 To offer another format or language, add it to `DATE_FORMATS` / `LANGUAGES` at the top of `settings_routes.py`.
 
-## Budget API (`budget_routes.py`)
+**Adding a whole new setting** (a dropdown or a switch): `settings_routes.py` has a commented **NEW SETTING TEMPLATE** with the 4 steps (database column in `schema.sql` + `ADDED_COLUMNS`, default, allowed values, column list), and `templates/setting.html` has a commented block showing the dropdown to copy.
+
+## Dashboard and budget plan API (`dashboard_routes.py`)
+
+The numbers on the Dashboard. Spending is **never typed on the Dashboard**: it is added up from the Expenses page, so adding or deleting an expense moves the bars.
+
+| Method | Path | Sign-in needed | What it does |
+|---|---|---|---|
+| GET | `/api/dashboard` | Yes | Everything the page shows (below), in one call. |
+| GET | `/api/budget` | Yes | `{ budget: { exists, id, limits, template, total_budget, left_to_spend, monthly_spent, categories }, category_names }`. `template` is the 9 boxes of **New budget** in order `[{ name, limit }]` (`limit` is 0 when there is no plan); `limits` is the same as `{ name: amount }`. |
+| PUT | `/api/budget` | Yes | **Save budget.** Body `{ "limits": { "Groceries": 200, "Dining": 100 } }`. Replaces the plan. A category left out, blank or 0 is not in the plan; all 0 removes the plan. `400` for an unknown category, a negative number, or more than 2 decimals. Returns `{ budget }`. (The older `{ "items": [{ "title", "amount" }] }` style also works.) |
+| DELETE | `/api/budget` | Yes | Removes the plan. `{ ok: true }`. |
+
+**New budget / Cancel / Save budget.** *New budget* opens the 9 boxes (fill them from `GET /api/budget`). *Cancel* just closes them: nothing was sent, so nothing changed. *Save budget* sends one `PUT /api/budget`.
+
+`GET /api/dashboard` returns:
+
+| Key | Meaning |
+|---|---|
+| `month`, `year`, `month_name`, `month_label` | `12`, `2026`, `"December"`, `"December 2026"`: shown next to **New budget**. |
+| `first_name` | For the greeting. |
+| `budget.exists` | `false` until a plan is saved. The page then shows only monthly spending and left to spend. |
+| `budget.monthly_spent` | Everything spent **this month**, all categories. |
+| `budget.total_budget` | The plan's amounts added together. |
+| `budget.left_to_spend` | `total_budget - monthly_spent`, never below 0. With a plan and no spending it equals the total. |
+| `budget.percent_used` | 0 to 100. Shown as `$spent/$total` under Monthly spending. |
+| `budget.categories` | `[]` with no plan, otherwise one entry per budgeted category, in the fixed order: `{ name, limit, spent, percent, over_budget }`. `$spent/$limit` plus a bar `percent` wide (stops at 100). |
+| `assets.total` | Checking + savings balances (credit cards are money owed, so they are not counted). |
+| `assets.bank_balance`, `assets.savings` | Checking only / savings only. |
+| `assets.connected_accounts` | How many cards/accounts are connected (Plaid or typed in), cards included. |
+| `recent_transactions` | The 5 newest expenses, newest first. Same object as in `/api/expenses` plus `amount_display` (`"-$12.50"`). Show `description` bold, `category` plain, `date_display` and `amount_display` on the right. |
+| `monthly_spending` | The last 6 months, oldest first: `[{ month: "Jul", month_number, year, total, current }]`. |
+| `spending_change` | `{ previous_month_total, difference, percent }` against last month. |
+
+The plan is the newest saved budget, so it keeps working in the next month until changed (saving in a new month creates that month's plan). It is stored in `budgets` + `budget_allocations` + `categories` (no new table).
+
+## Budget API (`budget_routes.py`, the older free-form version)
 
 A budget is `{ "id": 1, "items": [ { "title": "Rent", "amount": 1200.5 } ] }`. Amounts are dollars in the API and cents in the database. Each `title` becomes a row in `categories` (created if new, matched ignoring capitalization) and each amount a row in `budget_allocations`. The database needs a title and an amount above 0, so other rows are skipped, and the same title twice is added together. Users only see and change their own budgets.
 
@@ -176,7 +230,7 @@ A budget is `{ "id": 1, "items": [ { "title": "Rent", "amount": 1200.5 } ] }`. A
 
 The credit cards and accounts a person tracks. They appear on the Expenses page and on the Profile page (same list, same API). A person can track at most **5** in total; typed-in and Plaid-linked accounts count together. The database enforces the limit too (a trigger).
 
-An account is `{ id, name, kind, kind_label, last4, balance, source, institution_name }`:
+An account is `{ id, name, kind, kind_label, last4, balance, source, institution_name }`, plus `current_balance`, `subtype` (`checking` / `savings` / `credit card`) and `mask` (= `last4`), the names the React bank pages read:
 
 | Field | Meaning |
 |---|---|
@@ -199,12 +253,14 @@ An account is `{ id, name, kind, kind_label, last4, balance, source, institution
 
 What a person spent: transactions from their linked bank/cards (`source: "plaid"`) and expenses they add by hand, e.g. paid in cash (`source: "manual"`).
 
-An expense is `{ id, title, description, amount, date, date_display, category, account_id, account_name, source }`. `amount` is dollars and always above 0. `date` is stored as `YYYY-MM-DD`; `date_display` is the same date in the person's chosen date format (Settings). `account_id` is `null` for cash, and then `account_name` is `"Cash / other"`; otherwise it reads like `"Chase Sapphire ...1234"`.
+**The nine categories** (exactly these names, see `EXPENSE_CATEGORIES` in `validation.py`): Groceries, Dining, Rent / Mortgage, Utilities, Car, Credit Card, Shopping, Entertainment, Other. Bank (Plaid) transactions are sorted into the same nine automatically (`plaid_sync.py`).
+
+An expense is `{ id, description, title, note, amount, date, date_display, category, account_id, account_name, source, source_label }`. `description` is what people see (`title` is the same text); `note` is an optional extra text or `null`. `source_label` is `"Manual"` or `"Automated"` (bank). `amount` is dollars and always above 0. `date` is stored as `YYYY-MM-DD`; `date_display` is the same date in the person's chosen date format (Settings). `account_id` is `null` for cash, and then `account_name` is `"Cash / other"`; otherwise it reads like `"Chase Sapphire ...1234"`.
 
 | Method | Path | Sign-in needed | What it does |
 |---|---|---|---|
-| GET | `/api/expenses` | Yes | `{ expenses, total, count, by_account, has_accounts }`, newest first. `total` and `by_account` (`[{ account_id, name, total }]`) cover **all** matches, not only the current page. `has_accounts` is false when the person has no card/account yet. Optional filters in the URL: `account_id=<id>` or `account_id=none` (cash), `from=YYYY-MM-DD`, `to=YYYY-MM-DD`, `limit` (default 100, max 500), `offset`. |
-| POST | `/api/expenses` | Yes | Add one by hand. Body: `title` (required, max 100), `amount` (required, above 0, at most 2 decimals; `25`, `"25.50"` and `"$25.50"` all work), `description` (optional, max 500). Also accepted but optional: `date` (default today, not in the future), `account_id` (one of your own), `category` (default `Other`). Returns `201 { expense }`. |
+| GET | `/api/expenses` | Yes | `{ expenses, total, count, summary, by_account, has_accounts }`, newest first. `summary` feeds the three boxes: `{ total_spent, total_expenses, top_categories, top_category }`: with no expenses `0`, `0`, `[]` and `""` (the boxes stay blank); a tie lists **every** tied category (`"Dining, Car"`). `total` and `by_account` (`[{ account_id, name, total }]`) cover **all** matches, not only the current page. `has_accounts` is false when the person has no card/account yet. Optional filters in the URL: `account_id=<id>` or `account_id=none` (cash), `from=YYYY-MM-DD`, `to=YYYY-MM-DD`, `limit` (default 100, max 500), `offset`. |
+| POST | `/api/expenses` | Yes | Add one by hand. Body: `description` (required, max 100; `title` also works), `amount` (required, above 0, at most 2 decimals; `25`, `"25.50"` and `"$25.50"` all work), **`category` (required, one of the nine)**, `date` (optional, default today, not in the future). Also optional: `account_id` (one of your own), `note` (max 500). Returns `201 { expense }`. `400` with a message for anything missing or invalid (nothing is saved). |
 | DELETE | `/api/expenses/<id>` | Yes | Deletes an expense **added by hand**. Bank transactions return `400` ("They come from your bank"). `404` if it is not yours. |
 
 ## Plaid API (`plaid_routes.py`, `plaid_sync.py`)
@@ -248,13 +304,14 @@ Needs `pip install plaid-python python-dotenv` and `PLAID_CLIENT_ID` / `PLAID_SE
 |---|---|---|
 | GET | `/api/health` | `{ status: "ok" }`. Use it to check the server is running. |
 
-## What changed in this update (expenses and investments)
+## What changed in this update (Dashboard, Settings, Profile, Expenses for the new frontend)
 
-- New: cards/accounts API, expenses API, Plaid saving + syncing, Investments page and API (sections above).
-- `plaid_routes.py` is now part of this folder and was extended: its routes **require sign-in**, use the real user id (it used one fixed id), and **save** the bank and accounts instead of returning them and forgetting them. The response of `/api/plaid/exchange-token` keeps its old keys, so the React Bank page keeps working.
-- Cards and accounts live in a **new table** (`tracked_accounts`) and not in `bank_accounts`: that table requires Plaid ids, so it cannot hold a card typed in by hand. If the Bank accounts page later needs these accounts, it can read `tracked_accounts` (with `source = 'plaid'`).
-- The Expenses page, a new Investments page and the Profile page's Cards section were added to `templates/`. Every page's navigation gained an Investments link.
-- `test_backend.py` now finds `templates/` when it sits next to `app.py` (it assumed a `tests/` folder, which silently skipped the page tests).
+- New: `dashboard_routes.py` (`/api/dashboard`, `/api/budget`), `spa.py` (serve the built React site), `GET /api/plaid/investments` (the React Investments page's own-holdings call; empty until holdings exist), pages `/accounts`, `_nav.html`, `_plaid_panel.html`.
+- **Expenses changed:** `category` is now **required** and must be one of the nine; `description` is the main text (`title` still works as an alias); responses gained `note`, `source_label` and the `summary` boxes; bank transactions use the nine categories instead of the old Plaid-style names (existing rows keep their old category text).
+- **Profile:** `photo` added; responses now carry `profile` (the React shape) next to `user`.
+- **Settings:** `en-GB` language, `email_notifications`, `budget_alerts`, and `week_starts_on` in responses.
+- HTML pages rewritten for the new behaviour (Dashboard, Expenses, Settings with tabs, Profile with photo, new Bank accounts page).
+- `wip_frontend/`: the small update that makes the React pages use these endpoints (see below).
 
 ## Database changes (`schema.sql`, `db_connection.py`)
 
@@ -264,26 +321,45 @@ Needs `pip install plaid-python python-dotenv` and `PLAID_CLIENT_ID` / `PLAID_SE
 | New table `fund_quotes` | `ticker`, `price_cents`, `change_percent`, `quote_date`, `refreshed_at`: the saved daily prices for the Investments page. |
 | `expenses` gains | `title`, `tracked_account_id` (which card; NULL = cash; deleted together with the account), `plaid_transaction_id` (unique; stops duplicates). |
 | `plaid_items` gains | `sync_cursor`: Plaid's "what is new since last time" bookmark. |
+| `users` gains | `photo`: the profile picture as a data URL (NULL = show the initial). |
+| `user_settings` gains | `email_notifications`, `budget_alerts` (1 = on, 0 = off, default on; older rows become on). `language` may now also be `en-GB`. |
+| `categories` | Seeded with the nine names. Older databases keep any other category rows they already have (nothing is deleted); the `Rent/Mortgage` and `Credit Cards` rows are simply not used for new expenses. |
+
+**If the team keeps its own `database/schema.sql`:** copy the changes above into it (the `users.photo` column, the two `user_settings` columns, the nine `categories` rows). The backend also adds the columns to an older database by itself when it starts.
 
 A fresh database gets all of it from `schema.sql`. An older `cache_money.db` gets the new columns and indexes from `init_db()` when the backend starts (existing data is kept; tested on a copy of the team's database). `schema.sql` itself is safe to run on an older database. Running only `database/db.py` creates the new tables but not the new columns on old tables: start the backend once to add them. The change shows up in git if `database/cache_money.db` is committed.
 
 ## Using this from the React frontend
 
-The Expenses page already has **Connect to Plaid** and **Manually Add Expense** buttons, but it shows sample data. All calls are `fetch('/api/...')` with `credentials: 'include'` (the Vite proxy sends them to this backend).
+The Dashboard, Expenses, Bank accounts and Settings pages kept their data in `localStorage` (`money-expenses`, `money-budget`, `money-bank-accounts`, `money-settings`), so nothing reached the backend and nothing was saved per person. The Profile page and login already call the backend.
 
-| React needs | Call | Use |
-|---|---|---|
-| Transaction rows (`name, category, account, date, amount`) | `GET /api/expenses` | `title`, `category`, `account_name`, `date_display`, `amount`; list is `data.expenses`; `data.total` for the total |
-| Manually Add Expense (title, amount, optional description) | `POST /api/expenses` `{ title, amount, description }` | show `data.error` on a 400; add `data.expense` to the list |
-| Delete a cash expense | `DELETE /api/expenses/<id>` | only when `source === "manual"` |
-| Account cards, "no card yet" prompt, the Profile section | `GET /api/accounts` | `data.accounts`; empty list = show the add-card form; `data.remaining` = slots left |
-| Add a card | `POST /api/accounts` `{ name, kind, last4, balance }` | `kind`: `credit_card` / `checking` / `savings`; show `data.error` (including the 5-account limit) |
-| Remove a card | `DELETE /api/accounts/<id>` | confirm first: its expenses go too |
-| Connect to Plaid | `POST /api/plaid/link-token` then `POST /api/plaid/exchange-token` | in `onSuccess(publicToken, metadata)` send `{ public_token: publicToken, institution_name: metadata.institution?.name }`; show `added_accounts` / `skipped_accounts`; then reload accounts and expenses. Show the button only when `plaid_available` is true |
-| Refresh from bank | `POST /api/plaid/sync` | then reload expenses |
-| Investments page | `GET /api/investments/top-funds` | `data.etfs`, `data.mutual_funds`, `data.message` |
+**`wip_frontend/src/` has an optional, separate work-in-progress version (the team frontend is not modified).** To use it, copy the files over the ones of the same name in a COPY of the frontend (looks and layout are unchanged; only where the data comes from):
 
-`templates/expenses.html`, `templates/_accounts_panel.html` and `templates/investments.html` are working examples of every one of these calls in plain JavaScript.
+| File | What changed |
+|---|---|
+| `backend.js` (new) | Small functions for expenses, the budget plan, accounts and settings, calling `/api/...`. Nothing is kept in `localStorage` any more. |
+| `pages/Expenses.jsx` | Loads, adds and deletes through the backend; **Top category** is blank with no expenses and lists every tied category. |
+| `pages/Dashboard.jsx` | Loads expenses, accounts and the budget from the backend; **Save budget** saves through `PUT /api/budget`. Credit cards are left out of the asset totals. |
+| `pages/Settings.jsx` | Loads and saves language, date format, week start and the two notification slides (put back if saving fails); the Connected bank tab lists the saved accounts. |
+| `pages/BankAccounts.jsx` | Lists the saved accounts and reloads them after Plaid connects. |
+| `pages/Profile.jsx` | Removed a leftover block that used a variable that does not exist (`setPhoto`) and kept the picture in `localStorage`; the picture is saved by **Save profile**. |
+| `components/layouts/UserPanel.jsx` | The sidebar name and picture come from `GET /api/profile` and update when the profile is saved. |
+
+`wip_frontend/frontend_update.diff` is the same change as a diff, if you prefer to review it that way.
+
+| React needs | Call |
+|---|---|
+| Expenses list + boxes | `GET /api/expenses?limit=500` (`summary` has the boxes) |
+| Add / delete an expense | `POST /api/expenses`, `DELETE /api/expenses/<id>` |
+| Dashboard budget | `GET /api/budget`, `PUT /api/budget` |
+| Dashboard numbers in one call (optional, instead of computing in React) | `GET /api/dashboard` |
+| Accounts / cards | `GET /api/accounts` |
+| Settings | `GET /api/settings`, `PUT /api/settings` |
+| Profile + picture | `GET /api/profile`, `PUT /api/profile` (`{ profile }`) |
+| Connect to Plaid | `POST /api/plaid/link-token`, `POST /api/plaid/exchange-token` |
+| Investments | `GET /api/plaid/investments` (own holdings), `GET /api/investments/top-funds` (top funds) |
+
+**Not changed:** dates in the React pages still show with the browser's own format (the date-format setting is applied in the backend's `date_display` and the HTML pages); the Settings notification note still says "save automatically on this device" (it is now saved to the account); there is no screen in React for typing in a card by hand (the HTML pages and the API have it).
 
 ## Limits and decisions to know about
 
@@ -309,7 +385,7 @@ The Expenses page already has **Connect to Plaid** and **Manually Add Expense** 
 pip install pytest
 python -m pytest
 ```
-Each test uses a temporary database, so the real `cache_money.db` is never touched, and **no test uses the network**: the price service and Plaid are replaced by fakes (the Plaid fake answers with the real Plaid library's own response classes). They cover sign up and login (JSON and forms), wrong passwords, remember me, expired sessions, every profile field and its rules, changing the email, password change and delete account, settings, date formats, budgets, the HTML pages, creating a new database, and upgrading an older one. For this update: adding/limiting/removing cards, every expense rule and filter, cash expenses, linking a bank, the 5-account limit, syncing (added, changed, removed, duplicates, refunds, transfers, card payments, failures), and the Investments prices (daily refresh, failure and fallback). `pytest` skips the Plaid tests if `plaid-python` is not installed.
+Each test uses a temporary database, so the real `cache_money.db` is never touched, and **no test uses the network**: the price service and Plaid are replaced by fakes (the Plaid fake answers with the real Plaid library's own response classes). They cover sign up and login (JSON and forms), wrong passwords, remember me, expired sessions, every profile field and its rules, changing the email, password change and delete account, settings, date formats, budgets, the HTML pages, creating a new database, and upgrading an older one. For the Dashboard update: the budget template/save/cancel rules, left to spend, per-category bars, only-this-month spending, the 5 newest transactions, the 6-month chart, asset totals, the required category and top-category ties, the notification switches, the profile photo rules, serving the built React site, and upgrading an old database. Earlier: adding/limiting/removing cards, every expense rule and filter, cash expenses, linking a bank, the 5-account limit, syncing (added, changed, removed, duplicates, refunds, transfers, card payments, failures), and the Investments prices (daily refresh, failure and fallback). `pytest` skips the Plaid tests if `plaid-python` is not installed.
 
 ## Adding a new endpoint (recipe)
 

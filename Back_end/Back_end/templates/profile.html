@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Profile</title>
+  <style>
+    .header { display: flex; align-items: center; gap: 16px; margin: 14px 0; }
+    #avatar { width: 80px; height: 80px; border-radius: 50%; background: #2d7d46; color: #fff; font-size: 34px;
+              display: flex; align-items: center; justify-content: center; overflow: hidden; flex: none; }
+    #avatar img { width: 100%; height: 100%; object-fit: cover; }
+    #profile-form label { display: inline-block; margin: 6px 12px 6px 0; }
+  </style>
+</head>
+<body>
+  {% include "_nav.html" %}
+  <h1>Profile</h1>
+
+  <!-- Header: the picture (the first-name initial until one is chosen), the real name,
+       and "member since" (the date uses the user's chosen date format) -->
+  <div class="header">
+    <div id="avatar"></div>
+    <div>
+      <h2 id="full-name">{{ user.first_name }} {{ user.last_name }}</h2>
+      <p>Owner &middot; Personal account &middot; Member since {{ user.created_at | fmt_date }}</p>
+      <!-- Change photo: pick a JPG or PNG from the computer. It is shown right away, and
+           saved with the rest when "Save profile" is pressed. -->
+      <input type="file" id="photo-input" accept="image/png,image/jpeg" hidden>
+      <button type="button" id="change-photo-btn">Change photo</button>
+      <button type="button" id="remove-photo-btn" hidden>Remove photo</button>
+    </div>
+  </div>
+
+  <!-- Nothing here is saved until Save profile is pressed -->
+  <form id="profile-form">
+    <h3>Personal details</h3>
+    <p>Used on statements and for verifying your identity.</p>
+    <label>First name <input type="text" name="first_name" value="{{ user.first_name }}" maxlength="50" required></label>
+    <label>Last name <input type="text" name="last_name" value="{{ user.last_name }}" maxlength="50" required></label>
+    <label>Email <input type="email" name="email" value="{{ user.email }}" required></label>
+    <br>
+    <!-- Phone: numbers only (10 digits). Typed spaces, dashes and brackets are dropped by the backend. -->
+    <label>Phone <input type="tel" name="phone" inputmode="numeric" placeholder="(000) 000-0000" value="{{ user.phone or '' }}"></label>
+    <!-- Birthday: the date picker. It always sends YYYY-MM-DD. -->
+    <label>Birthday <input type="date" name="birthday" value="{{ user.birthday or '' }}"></label>
+
+    <h3>Address</h3>
+    <label>Street address <input type="text" name="street_address" placeholder="Street and number" maxlength="100" value="{{ user.street_address or '' }}"></label>
+    <br>
+    <label>City <input type="text" name="city" placeholder="City" maxlength="50" value="{{ user.city or '' }}"></label>
+    <label>State <input type="text" name="state" placeholder="State" maxlength="50" value="{{ user.state or '' }}"></label>
+    <!-- ZIP: numbers only (5 digits) -->
+    <label>ZIP code <input type="text" name="zip_code" inputmode="numeric" placeholder="00000" maxlength="5" pattern="[0-9]{5}" value="{{ user.zip_code or '' }}"></label>
+    <br>
+    <button type="button" id="cancel-btn">Cancel</button>
+    <button type="submit">Save profile</button>
+  </form>
+  <p id="message"></p>
+
+  <!-- Cards & accounts (also on the Expenses page). Shared piece: _accounts_panel.html -->
+  {% include "_accounts_panel.html" %}
+
+  <script>
+    const form = document.getElementById("profile-form");
+    const message = document.getElementById("message");
+    const avatar = document.getElementById("avatar");
+    const photoInput = document.getElementById("photo-input");
+    const removeBtn = document.getElementById("remove-photo-btn");
+
+    let firstName = {{ user.first_name | tojson }};
+    let photo = null;           // the picture as a data URL, or null (= show the initial)
+    let savedPhoto = null;      // what is saved on the server (Cancel goes back to it)
+
+    function showAvatar() {
+      avatar.replaceChildren();
+      if (photo) {
+        const img = document.createElement("img");
+        img.src = photo; img.alt = "Profile picture";
+        avatar.append(img);
+      } else {
+        avatar.textContent = (firstName[0] || "?").toUpperCase();
+      }
+      removeBtn.hidden = !photo;
+    }
+    showAvatar();
+
+    // The picture is only fetched here (not put in the page) because it is large
+    fetch("/api/profile").then(r => r.json()).then(data => {
+      photo = savedPhoto = data.profile.photo;
+      showAvatar();
+    });
+
+    // Shrink the picked file to at most 256 px so it is small enough to save, then keep it as a data URL
+    function shrink(file) {
+      return new Promise((resolve, reject) => {
+        if (!["image/png", "image/jpeg"].includes(file.type)) return reject(new Error("Please choose a JPG or PNG picture."));
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read that file."));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("That file is not a picture."));
+          img.onload = () => {
+            const scale = Math.min(1, 256 / Math.max(img.width, img.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL(file.type === "image/png" ? "image/png" : "image/jpeg", 0.9));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.getElementById("change-photo-btn").addEventListener("click", () => photoInput.click());
+    photoInput.addEventListener("change", async () => {
+      const file = photoInput.files[0];
+      photoInput.value = "";                       // lets the same file be picked again later
+      if (!file) return;
+      try {
+        photo = await shrink(file);
+        message.textContent = "Press Save profile to keep this picture.";
+        showAvatar();
+      } catch (error) {
+        message.textContent = error.message;
+      }
+    });
+    removeBtn.addEventListener("click", () => { photo = null; showAvatar(); message.textContent = "Press Save profile to remove the picture."; });
+
+    // Cancel: put every input and the picture back to what is saved
+    document.getElementById("cancel-btn").addEventListener("click", () => { photo = savedPhoto; location.reload(); });
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      // Every input is sent (and the picture). A blank optional field clears the saved value.
+      const body = { ...Object.fromEntries(new FormData(form)), photo };
+      const res = await fetch("/api/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        message.textContent = data.error || "Could not save.";
+        return;
+      }
+      const saved = data.user;
+      firstName = saved.first_name;
+      savedPhoto = photo = saved.photo;
+      document.getElementById("full-name").textContent = saved.first_name + " " + saved.last_name;
+      showAvatar();
+      message.textContent = "Saved!";
+    });
+  </script>
+</body>
+</html>

@@ -9,6 +9,8 @@ and return (None, None)
 To change a rule (for example allow 11-digit phone numbers), change it here once
 """
 
+import base64
+import binascii
 import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -193,6 +195,72 @@ def validate_last4(value):
     if re.fullmatch(r"[0-9 \-]{5,}", raw):
         return None, "Enter only the last 4 digits. Never enter your full card number."
     return None, "Last 4 digits must be exactly 4 numbers."
+
+
+# ---- expense categories (the nine on the Expenses page and in budget plans) ------
+# The order here is the order of the Dashboard budget editor and the Expenses dropdown.
+# To add or rename one: change this list (and the same list in the React pages),
+# nothing else needs to change. "Rent / Mortgage" is written with spaces on purpose,
+# exactly as the React pages show it.
+EXPENSE_CATEGORIES = [
+    "Groceries",
+    "Dining",
+    "Rent / Mortgage",
+    "Utilities",
+    "Car",
+    "Credit Card",
+    "Shopping",
+    "Entertainment",
+    "Other",
+]
+# Other spellings that are accepted and turned into the names above
+_CATEGORY_ALIASES = {
+    "rent/mortgage": "Rent / Mortgage", "rent": "Rent / Mortgage", "mortgage": "Rent / Mortgage",
+    "credit cards": "Credit Card", "creditcard": "Credit Card",
+}
+_CATEGORY_LOOKUP = {name.lower(): name for name in EXPENSE_CATEGORIES}
+_CATEGORY_LOOKUP.update(_CATEGORY_ALIASES)
+
+
+def validate_category(value):
+    """One of the nine EXPENSE_CATEGORIES (any capitalization). Required.
+    Returns (the exact name, None) or (None, "message")."""
+    text = " ".join(value.split()).lower() if isinstance(value, str) else ""
+    if not text:
+        return None, "Category is required."
+    name = _CATEGORY_LOOKUP.get(text)
+    if name is None:
+        return None, "Category must be one of: " + ", ".join(EXPENSE_CATEGORIES) + "."
+    return name, None
+
+
+# ---- profile photo -------------------------------------------------------------
+MAX_PHOTO_CHARS = 500_000        # size of the data URL text (about 370 KB of picture)
+_PHOTO_PATTERN = re.compile(r"^data:image/(png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$")
+_PHOTO_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")     # PNG and JPEG file starts
+
+
+def validate_photo(value):
+    """The profile picture as a data URL, e.g. 'data:image/png;base64,iVBOR...'
+    (what the browser makes from a picked file). Only JPG and PNG.
+    Blank / None -> (None, None), which removes the picture (the initial shows again)."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None, None
+    if not isinstance(value, str):
+        return None, "Photo must be a JPG or PNG picture."
+    value = value.strip()
+    if len(value) > MAX_PHOTO_CHARS:
+        return None, "That picture is too large. Please choose a smaller one."
+    match = _PHOTO_PATTERN.match(value)
+    if not match:
+        return None, "Photo must be a JPG or PNG picture."
+    try:
+        raw = base64.b64decode(match.group(2), validate=True)
+    except (binascii.Error, ValueError):
+        return None, "Photo must be a JPG or PNG picture."
+    if not raw.startswith(_PHOTO_SIGNATURES):     # the bytes must really be a PNG/JPEG
+        return None, "Photo must be a JPG or PNG picture."
+    return value, None
 
 
 ACCOUNT_KINDS = {                 # value saved -> label shown
