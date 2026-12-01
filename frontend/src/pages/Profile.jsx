@@ -1,185 +1,174 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { getProfile, updateProfile, PROFILE_UPDATED_EVENT } from '../api'
+
+const EMPTY_PROFILE = {
+    first_name: '',
+    last_name: '',
+    email: '',
+    phone: '',
+    birthday: '',
+    street: '',
+    city: '',
+    state: '',
+    zip: '',
+    photo: null
+}
+
+// Photos are shrunk to this size (in pixels) before saving.
+const PHOTO_SIZE = 256
+
+// Read an image file and return a small, square JPEG as a data: URL.
+function resizePhoto(file) {
+    return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file)
+        const image = new Image()
+
+        image.onload = () => {
+            // Crop the largest centred square, then scale it down.
+            const side = Math.min(image.width, image.height)
+            const canvas = document.createElement('canvas')
+            canvas.width = PHOTO_SIZE
+            canvas.height = PHOTO_SIZE
+            canvas.getContext('2d').drawImage(
+                image,
+                (image.width - side) / 2,
+                (image.height - side) / 2,
+                side,
+                side,
+                0,
+                0,
+                PHOTO_SIZE,
+                PHOTO_SIZE
+            )
+            URL.revokeObjectURL(url)
+            resolve(canvas.toDataURL('image/jpeg', 0.85))
+        }
+
+        image.onerror = () => {
+            URL.revokeObjectURL(url)
+            reject(new Error('That file is not an image we can read.'))
+        }
+
+        image.src = url
+    })
+}
+
+// "2026-11-12 18:30:00" -> "November 2026"
+function formatMemberSince(timestamp) {
+    if (!timestamp) {
+        return ''
+    }
+
+    const parsed = new Date(timestamp.replace(' ', 'T') + 'Z')
+
+    return parsed.toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric'
+    })
+}
+
 function Profile() {
     const fileInputRef = useRef(null)
 
-    const [user, setUser] = useState(null)
-    const [photo, setPhoto] = useState(null)
-    const [savedMessage, setSavedMessage] = useState('')
+    // The profile as last saved on the server; Cancel goes back to this.
+    const [savedProfile, setSavedProfile] = useState(EMPTY_PROFILE)
+    const [form, setForm] = useState(EMPTY_PROFILE)
+    const [memberSince, setMemberSince] = useState('')
 
-    const [form, setForm] = useState({
-        firstName: '',
-        lastName: '',
-        email: '',
-        phone: '',
-        birthday: '',
-        street: '',
-        city: '',
-        state: '',
-        zip: ''
-    })
+    const [isLoading, setIsLoading] = useState(true)
+    const [isSaving, setIsSaving] = useState(false)
+    const [savedMessage, setSavedMessage] = useState('')
+    const [errorMessage, setErrorMessage] = useState('')
 
     useEffect(() => {
-        async function loadUser() {
+        async function loadProfile() {
             try {
-                const savedPhoto =
-                    localStorage.getItem('money-profile-photo')
+                const { profile } = await getProfile()
+                const values = { ...EMPTY_PROFILE, ...profile }
 
-                if (savedPhoto) {
-                    setPhoto(savedPhoto)
-                }
-
-                const response = await fetch('/api/auth/me', {
-                    credentials: 'include'
-                })
-
-                if (response.ok) {
-                    const data = await response.json()
-                    const currentUser = data.user || data
-
-                    setUser(currentUser)
-
-                    let savedProfile = {}
-
-                    try {
-                        const storedProfile =
-                            localStorage.getItem('money-profile')
-
-                        savedProfile = storedProfile
-                            ? JSON.parse(storedProfile)
-                            : {}
-                    } catch {
-                        savedProfile = {}
-                    }
-
-                    setForm({
-                        firstName:
-                            savedProfile.firstName ||
-                            currentUser.first_name ||
-                            currentUser.firstName ||
-                            '',
-                        lastName:
-                            savedProfile.lastName ||
-                            currentUser.last_name ||
-                            currentUser.lastName ||
-                            '',
-                        email:
-                            currentUser.email ||
-                            savedProfile.email ||
-                            '',
-                        phone:
-                            savedProfile.phone || '',
-                        birthday:
-                            savedProfile.birthday || '',
-                        street:
-                            savedProfile.street || '',
-                        city:
-                            savedProfile.city || '',
-                        state:
-                            savedProfile.state || '',
-                        zip:
-                            savedProfile.zip || ''
-                    })
-                }
+                setSavedProfile(values)
+                setForm(values)
+                setMemberSince(formatMemberSince(profile.member_since))
             } catch (error) {
-                console.error(
-                    'Unable to load profile:',
-                    error
-                )
+                setErrorMessage(error.message)
+            } finally {
+                setIsLoading(false)
             }
         }
 
-        loadUser()
+        loadProfile()
     }, [])
 
-    function handleChange(event) {
-        const { name, value } = event.target
+    const hasChanges = Object.keys(EMPTY_PROFILE).some(
+        key => (form[key] ?? '') !== (savedProfile[key] ?? '')
+    )
 
+    function updateField(name, value) {
         setForm(prev => ({
             ...prev,
             [name]: value
         }))
 
         setSavedMessage('')
+        setErrorMessage('')
+    }
+
+    function handleChange(event) {
+        updateField(event.target.name, event.target.value)
     }
 
     function handleCancel() {
-        try {
-            const storedProfile =
-                localStorage.getItem('money-profile')
-
-            const savedProfile = storedProfile
-                ? JSON.parse(storedProfile)
-                : {}
-
-            setForm({
-                firstName:
-                    savedProfile.firstName ||
-                    user?.first_name ||
-                    user?.firstName ||
-                    '',
-                lastName:
-                    savedProfile.lastName ||
-                    user?.last_name ||
-                    user?.lastName ||
-                    '',
-                email:
-                    user?.email ||
-                    savedProfile.email ||
-                    '',
-                phone:
-                    savedProfile.phone || '',
-                birthday:
-                    savedProfile.birthday || '',
-                street:
-                    savedProfile.street || '',
-                city:
-                    savedProfile.city || '',
-                state:
-                    savedProfile.state || '',
-                zip:
-                    savedProfile.zip || ''
-            })
-        } catch {
-            console.error('Unable to restore saved profile.')
-        }
-
+        setForm(savedProfile)
         setSavedMessage('')
+        setErrorMessage('')
     }
 
-    function handleSave(event) {
+    async function handleSave(event) {
         event.preventDefault()
 
-        const cleanedForm = {
-            firstName: form.firstName.trim(),
-            lastName: form.lastName.trim(),
-            email: form.email.trim(),
-            phone: form.phone.trim(),
-            birthday: form.birthday,
-            street: form.street.trim(),
-            city: form.city.trim(),
-            state: form.state.trim(),
-            zip: form.zip.trim()
+        setIsSaving(true)
+        setSavedMessage('')
+        setErrorMessage('')
+
+        try {
+            const payload = {}
+
+            for (const key of Object.keys(EMPTY_PROFILE)) {
+                payload[key] = form[key]
+            }
+
+            const { profile } = await updateProfile(payload)
+            const values = { ...EMPTY_PROFILE, ...profile }
+
+            setSavedProfile(values)
+            setForm(values)
+            setSavedMessage('Profile saved')
+
+            window.dispatchEvent(
+                new CustomEvent(PROFILE_UPDATED_EVENT, { detail: profile })
+            )
+        } catch (error) {
+            setErrorMessage(error.message)
+        } finally {
+            setIsSaving(false)
         }
-
-        localStorage.setItem(
-            'money-profile',
-            JSON.stringify(cleanedForm)
-        )
-
-        setForm(cleanedForm)
-        setSavedMessage('Profile saved')
-
-        window.dispatchEvent(
-            new Event('profile-updated')
-        )
     }
 
-    function handlePhotoChange(event) {
+    async function handlePhotoChange(event) {
         const file = event.target.files[0]
+
+        // Let the same file be picked again later.
+        event.target.value = ''
 
         if (!file) {
             return
+        }
+
+        try {
+            updateField('photo', await resizePhoto(file))
+        } catch (error) {
+            setErrorMessage(error.message)
         }
 
         const reader = new FileReader()
@@ -201,13 +190,17 @@ function Profile() {
     }
 
     const initials =
-        `${form.firstName?.[0] || ''}${form.lastName?.[0] || ''}`
-            .toUpperCase() || 'U'
+        `${form.first_name?.[0] || ''}${form.last_name?.[0] || ''}`.toUpperCase() ||
+        'U'
 
     const fullName =
-        `${form.firstName} ${form.lastName}`.trim() ||
+        `${form.first_name} ${form.last_name}`.trim() ||
         form.email ||
         'User'
+
+    if (isLoading) {
+        return <div className="profile-page">Loading profile...</div>
+    }
 
     return (
         <div className="profile-page">
@@ -218,11 +211,8 @@ function Profile() {
                 <div className="profile-banner-content">
 
                     <div className="profile-large-avatar">
-                        {photo ? (
-                            <img
-                                src={photo}
-                                alt="Profile"
-                            />
+                        {form.photo ? (
+                            <img src={form.photo} alt="Profile" />
                         ) : (
                             initials
                         )}
@@ -232,26 +222,35 @@ function Profile() {
                         <h1>{fullName}</h1>
 
                         <div className="profile-meta">
-                            <span className="owner-badge">
-                                Owner
-                            </span>
-
+                            <span className="owner-badge">Owner</span>
                             <span>
-                                Personal account · Member since
-                                November 2026
+                                Personal account
+                                {memberSince && ` · Member since ${memberSince}`}
                             </span>
                         </div>
                     </div>
 
-                    <button
-                        type="button"
-                        className="change-photo-button"
-                        onClick={() =>
-                            fileInputRef.current?.click()
-                        }
-                    >
-                        Change photo
-                    </button>
+                    <div className="profile-photo-actions">
+
+                        {form.photo && (
+                            <button
+                                type="button"
+                                className="remove-photo-button"
+                                onClick={() => updateField('photo', null)}
+                            >
+                                Remove photo
+                            </button>
+                        )}
+
+                        <button
+                            type="button"
+                            className="change-photo-button"
+                            onClick={() => fileInputRef.current?.click()}
+                        >
+                            Change photo
+                        </button>
+
+                    </div>
 
                     <input
                         ref={fileInputRef}
@@ -281,71 +280,65 @@ function Profile() {
                 <div className="profile-form-grid">
 
                     <div className="profile-field">
-                        <label htmlFor="firstName">
-                            First name
-                        </label>
-
+                        <label htmlFor="profile-first-name">First name</label>
                         <input
-                            id="firstName"
-                            name="firstName"
-                            value={form.firstName}
+                            id="profile-first-name"
+                            name="first_name"
+                            value={form.first_name}
                             onChange={handleChange}
+                            maxLength={100}
+                            required
                         />
                     </div>
 
                     <div className="profile-field">
-                        <label htmlFor="lastName">
-                            Last name
-                        </label>
-
+                        <label htmlFor="profile-last-name">Last name</label>
                         <input
-                            id="lastName"
-                            name="lastName"
-                            value={form.lastName}
+                            id="profile-last-name"
+                            name="last_name"
+                            value={form.last_name}
                             onChange={handleChange}
+                            maxLength={100}
+                            required
                         />
                     </div>
 
                     <div className="profile-field">
-                        <label htmlFor="email">
-                            Email
-                        </label>
-
+                        <label htmlFor="profile-email">Email</label>
                         <input
-                            id="email"
+                            id="profile-email"
                             name="email"
                             type="email"
                             value={form.email}
                             onChange={handleChange}
+                            maxLength={254}
+                            required
                         />
                     </div>
 
                     <div className="profile-field">
-                        <label htmlFor="phone">
-                            Phone
-                        </label>
-
+                        <label htmlFor="profile-phone">Phone</label>
                         <input
-                            id="phone"
+                            id="profile-phone"
                             name="phone"
                             type="tel"
                             placeholder="(000) 000-0000"
                             value={form.phone}
                             onChange={handleChange}
+                            maxLength={30}
                         />
                     </div>
 
                     <div className="profile-field">
-                        <label htmlFor="birthday">
-                            Birthday
-                        </label>
-
+                        <label htmlFor="profile-birthday">Birthday</label>
                         <input
-                            id="birthday"
+                            id="profile-birthday"
                             name="birthday"
                             type="date"
                             value={form.birthday}
                             onChange={handleChange}
+                            min="1900-01-01"
+                            max={new Date().toISOString().slice(0, 10)}
                         />
                     </div>
 
@@ -358,60 +351,52 @@ function Profile() {
                 </div>
 
                 <div className="profile-field profile-full-width">
-                    <label htmlFor="street">
-                        Street address
-                    </label>
-
+                    <label htmlFor="profile-street">Street address</label>
                     <input
-                        id="street"
+                        id="profile-street"
                         name="street"
                         placeholder="Street and number"
                         value={form.street}
                         onChange={handleChange}
+                        maxLength={200}
                     />
                 </div>
 
                 <div className="profile-form-grid">
 
                     <div className="profile-field">
-                        <label htmlFor="city">
-                            City
-                        </label>
-
+                        <label htmlFor="profile-city">City</label>
                         <input
-                            id="city"
+                            id="profile-city"
                             name="city"
                             placeholder="City"
                             value={form.city}
                             onChange={handleChange}
+                            maxLength={100}
                         />
                     </div>
 
                     <div className="profile-field">
-                        <label htmlFor="state">
-                            State
-                        </label>
-
+                        <label htmlFor="profile-state">State</label>
                         <input
-                            id="state"
+                            id="profile-state"
                             name="state"
                             placeholder="State"
                             value={form.state}
                             onChange={handleChange}
+                            maxLength={100}
                         />
                     </div>
 
                     <div className="profile-field">
-                        <label htmlFor="zip">
-                            ZIP code
-                        </label>
-
+                        <label htmlFor="profile-zip">ZIP code</label>
                         <input
-                            id="zip"
+                            id="profile-zip"
                             name="zip"
                             placeholder="00000"
                             value={form.zip}
                             onChange={handleChange}
+                            maxLength={20}
                         />
                     </div>
 
@@ -419,9 +404,21 @@ function Profile() {
 
                 <div className="profile-actions">
 
-                    {savedMessage && (
-                        <span className="profile-saved-message">
+                    {errorMessage && (
+                        <span className="profile-error-message" role="alert">
+                            {errorMessage}
+                        </span>
+                    )}
+
+                    {!errorMessage && savedMessage && (
+                        <span className="profile-saved-message" role="status">
                             {savedMessage}
+                        </span>
+                    )}
+
+                    {!errorMessage && !savedMessage && hasChanges && (
+                        <span className="profile-unsaved-message">
+                            Unsaved changes
                         </span>
                     )}
 
@@ -429,6 +426,7 @@ function Profile() {
                         type="button"
                         className="profile-cancel-button"
                         onClick={handleCancel}
+                        disabled={!hasChanges || isSaving}
                     >
                         Cancel
                     </button>
@@ -436,8 +434,9 @@ function Profile() {
                     <button
                         type="submit"
                         className="profile-save-button"
+                        disabled={!hasChanges || isSaving}
                     >
-                        Save profile
+                        {isSaving ? 'Saving...' : 'Save profile'}
                     </button>
 
                 </div>

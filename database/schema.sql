@@ -54,6 +54,41 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
 
 -- ---------------------------------------------------------------------------
+-- user_profiles  (Profile page: contact details, address, photo)
+-- One row per user, created the first time they save their profile.
+-- Name and email live on `users`.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_profiles (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    phone      TEXT    NOT NULL DEFAULT '',
+    birthday   TEXT                              -- 'YYYY-MM-DD' or NULL
+               CHECK (birthday IS NULL OR birthday IS date(birthday)),
+    street     TEXT    NOT NULL DEFAULT '',
+    city       TEXT    NOT NULL DEFAULT '',
+    state      TEXT    NOT NULL DEFAULT '',
+    zip        TEXT    NOT NULL DEFAULT '',
+    photo      TEXT,                             -- small image as a data: URL, or NULL
+    updated_at TEXT    NOT NULL DEFAULT (datetime('now'))
+) STRICT;
+
+-- ---------------------------------------------------------------------------
+-- user_settings  (Settings page preferences)
+-- One row per user, created the first time they change a setting.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id             INTEGER PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    language            TEXT    NOT NULL DEFAULT 'English (US)'
+                        CHECK (language IN ('English (US)', 'English (UK)')),
+    date_format         TEXT    NOT NULL DEFAULT 'MM/DD/YYYY'
+                        CHECK (date_format IN ('MM/DD/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD')),
+    week_starts_on      TEXT    NOT NULL DEFAULT 'Sunday'
+                        CHECK (week_starts_on IN ('Sunday', 'Monday')),
+    email_notifications INTEGER NOT NULL DEFAULT 1 CHECK (email_notifications IN (0, 1)),
+    budget_alerts       INTEGER NOT NULL DEFAULT 1 CHECK (budget_alerts IN (0, 1)),
+    updated_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+) STRICT;
+
+-- ---------------------------------------------------------------------------
 -- plaid_items  (INT-005, Plaid Sandbox link)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS plaid_items (
