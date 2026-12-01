@@ -1,87 +1,375 @@
+import { useEffect, useState } from 'react'
 import { Icon } from '@iconify/react'
 
-const budgetCategories = [
+const categorySettings = [
     {
-        name: 'Housing',
-        amount: '$1,800 of $1,800',
-        percent: 100,
+        name: 'Groceries',
+        icon: 'mdi:basket-outline'
+    },
+    {
+        name: 'Dining',
+        icon: 'mdi:coffee-outline'
+    },
+    {
+        name: 'Rent / Mortgage',
         icon: 'mdi:home-outline'
     },
     {
-        name: 'Groceries',
-        amount: '$420 of $650',
-        percent: 65,
-        icon: 'mdi:basket-outline'
+        name: 'Utilities',
+        icon: 'mdi:lightning-bolt-outline'
     },
     {
-        name: 'Dining & coffee',
-        amount: '$260 of $450',
-        percent: 58,
-        icon: 'mdi:coffee-outline'
+        name: 'Car',
+        icon: 'mdi:car-outline'
     },
     {
-        name: 'Transport',
-        amount: '$180 of $350',
-        percent: 51,
-        icon: 'mdi:bus'
+        name: 'Credit Card',
+        icon: 'mdi:credit-card-outline'
     },
     {
         name: 'Shopping',
-        amount: '$310 of $600',
-        percent: 52,
         icon: 'mdi:shopping-outline'
     },
     {
-        name: 'Bills & subscriptions',
-        amount: '$180 of $350',
-        percent: 51,
-        icon: 'mdi:receipt-text-outline'
+        name: 'Entertainment',
+        icon: 'mdi:movie-open-outline'
+    },
+    {
+        name: 'Other',
+        icon: 'mdi:dots-horizontal-circle-outline'
     }
 ]
 
-const transactions = [
-    {
-        name: 'Whole Foods Market',
-        category: 'Groceries',
-        date: 'Sep 30',
-        amount: '-$82.40',
-        icon: 'mdi:basket-outline'
-    },
-    {
-        name: 'Blue Bottle Coffee',
-        category: 'Dining & coffee',
-        date: 'Sep 30',
-        amount: '-$6.50',
-        icon: 'mdi:coffee-outline'
-    },
-    {
-        name: 'City Transit',
-        category: 'Transport',
-        date: 'Sep 29',
-        amount: '-$24.00',
-        icon: 'mdi:bus'
+function readStorage(key, fallback) {
+    try {
+        const saved = localStorage.getItem(key)
+        return saved ? JSON.parse(saved) : fallback
+    } catch {
+        return fallback
     }
-]
+}
 
-const spendingMonths = [
-    { month: 'Apr', height: 70 },
-    { month: 'May', height: 76 },
-    { month: 'Jun', height: 68 },
-    { month: 'Jul', height: 80 },
-    { month: 'Aug', height: 73 },
-    { month: 'Sep', height: 64, current: true }
-]
+function formatMoney(value) {
+    return Number(value || 0).toLocaleString('en-US', {
+        style: 'currency',
+        currency: 'USD'
+    })
+}
 
 function Dashboard() {
+    const [user, setUser] = useState(null)
+
+    const [expenses] = useState(() =>
+        readStorage('money-expenses', [])
+    )
+
+    const [bankAccounts] = useState(() =>
+        readStorage('money-bank-accounts', [])
+    )
+
+    const [budget, setBudget] = useState(() =>
+        readStorage('money-budget', {})
+    )
+
+    const [draftBudget, setDraftBudget] = useState(() =>
+        readStorage('money-budget', {})
+    )
+
+    const [showBudgetEditor, setShowBudgetEditor] =
+        useState(false)
+
+    useEffect(() => {
+        async function loadUser() {
+            try {
+                const response = await fetch('/api/auth/me', {
+                    credentials: 'include'
+                })
+
+                if (response.ok) {
+                    const data = await response.json()
+
+                    setUser(data.user || data)
+                }
+            } catch (error) {
+                console.error(
+                    'Unable to load dashboard user:',
+                    error
+                )
+            }
+        }
+
+        loadUser()
+    }, [])
+
+    const now = new Date()
+
+    const monthName = now.toLocaleDateString('en-US', {
+        month: 'long'
+    })
+
+    const monthYear = now.toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric'
+    })
+
+    const firstName =
+        user?.first_name ||
+        user?.firstName ||
+        user?.name?.split(' ')[0] ||
+        'there'
+
+    const currentExpenses = expenses.filter(expense => {
+        const date = new Date(
+            `${expense.date}T00:00:00`
+        )
+
+        return (
+            date.getMonth() === now.getMonth() &&
+            date.getFullYear() === now.getFullYear()
+        )
+    })
+
+    const monthlySpent = currentExpenses.reduce(
+        (total, expense) =>
+            total + Number(expense.amount || 0),
+        0
+    )
+
+    const categorySpending = currentExpenses.reduce(
+        (totals, expense) => {
+            totals[expense.category] =
+                (totals[expense.category] || 0) +
+                Number(expense.amount || 0)
+
+            return totals
+        },
+        {}
+    )
+
+    const budgetCategories = categorySettings.map(
+        category => {
+            const limit = Number(
+                budget[category.name] || 0
+            )
+
+            const spent = Number(
+                categorySpending[category.name] || 0
+            )
+
+            const percent =
+                limit > 0
+                    ? Math.min(
+                        100,
+                        Math.round(
+                            (spent / limit) * 100
+                        )
+                    )
+                    : spent > 0
+                        ? 100
+                        : 0
+
+            return {
+                ...category,
+                limit,
+                spent,
+                percent
+            }
+        }
+    )
+
+    const totalBudget = Object.values(budget).reduce(
+        (total, value) =>
+            total + Number(value || 0),
+        0
+    )
+
+    const leftToSpend = Math.max(
+        totalBudget - monthlySpent,
+        0
+    )
+
+    const budgetUsed =
+        totalBudget > 0
+            ? Math.round(
+                (monthlySpent / totalBudget) * 100
+            )
+            : 0
+
+    const remainingPercent =
+        totalBudget > 0
+            ? Math.max(
+                0,
+                Math.round(
+                    (leftToSpend / totalBudget) * 100
+                )
+            )
+            : 0
+
+    const recentTransactions = [...expenses]
+        .sort(
+            (a, b) =>
+                new Date(b.date) - new Date(a.date)
+        )
+        .slice(0, 5)
+
+    const spendingMonths = []
+
+    for (let offset = 5; offset >= 0; offset -= 1) {
+        const date = new Date(
+            now.getFullYear(),
+            now.getMonth() - offset,
+            1
+        )
+
+        const total = expenses
+            .filter(expense => {
+                const expenseDate = new Date(
+                    `${expense.date}T00:00:00`
+                )
+
+                return (
+                    expenseDate.getMonth() ===
+                    date.getMonth() &&
+                    expenseDate.getFullYear() ===
+                    date.getFullYear()
+                )
+            })
+            .reduce(
+                (sum, expense) =>
+                    sum +
+                    Number(expense.amount || 0),
+                0
+            )
+
+        spendingMonths.push({
+            month: date.toLocaleDateString(
+                'en-US',
+                {
+                    month: 'short'
+                }
+            ),
+            total,
+            current: offset === 0
+        })
+    }
+
+    const largestTotal = Math.max(
+        ...spendingMonths.map(item => item.total),
+        1
+    )
+
+    spendingMonths.forEach(item => {
+        item.height =
+            item.total > 0
+                ? Math.max(
+                    12,
+                    Math.round(
+                        (item.total / largestTotal) *
+                        100
+                    )
+                )
+                : 4
+    })
+
+    const previousMonthTotal =
+        spendingMonths.length >= 2
+            ? spendingMonths[
+            spendingMonths.length - 2
+                ].total
+            : 0
+
+    const spendingDifference =
+        monthlySpent - previousMonthTotal
+
+    const spendingChange =
+        previousMonthTotal > 0
+            ? Math.abs(
+                Math.round(
+                    (spendingDifference /
+                        previousMonthTotal) *
+                    100
+                )
+            )
+            : 0
+
+    const bankTotal = bankAccounts.reduce(
+        (total, account) =>
+            total +
+            Number(account.current_balance || 0),
+        0
+    )
+
+    const savingsTotal = bankAccounts
+        .filter(
+            account =>
+                String(
+                    account.subtype
+                ).toLowerCase() === 'savings'
+        )
+        .reduce(
+            (total, account) =>
+                total +
+                Number(
+                    account.current_balance || 0
+                ),
+            0
+        )
+
+    const otherBankTotal = Math.max(
+        bankTotal - savingsTotal,
+        0
+    )
+
+    function openBudgetEditor() {
+        setDraftBudget(budget)
+        setShowBudgetEditor(true)
+    }
+
+    function saveBudget() {
+        const cleanedBudget = {}
+
+        categorySettings.forEach(category => {
+            cleanedBudget[category.name] = Math.max(
+                0,
+                Number(
+                    draftBudget[category.name] || 0
+                )
+            )
+        })
+
+        setBudget(cleanedBudget)
+
+        localStorage.setItem(
+            'money-budget',
+            JSON.stringify(cleanedBudget)
+        )
+
+        setShowBudgetEditor(false)
+    }
+
+    function getCategoryIcon(categoryName) {
+        return (
+            categorySettings.find(
+                category =>
+                    category.name === categoryName
+            )?.icon ||
+            'mdi:receipt-text-outline'
+        )
+    }
+
     return (
         <div className="dashboard-content">
 
             <div className="dashboard-heading">
 
                 <div>
-                    <h1>A little planning. More possibility.</h1>
+                    <h1>
+                        A little planning. More possibility.
+                    </h1>
+
                     <p>
-                        Your September budget, all in one place. You're right on track, Alex.
+                        Your {monthName} finances, all in one
+                        place. Welcome back, {firstName}.
                     </p>
                 </div>
 
@@ -92,12 +380,13 @@ function Dashboard() {
                         className="month-button"
                     >
                         <Icon icon="mdi:calendar-month-outline" />
-                        September 2026
+                        {monthYear}
                     </button>
 
                     <button
                         type="button"
                         className="btn new-budget-button"
+                        onClick={openBudgetEditor}
                     >
                         <Icon icon="mdi:plus" />
                         New budget
@@ -107,20 +396,106 @@ function Dashboard() {
 
             </div>
 
+            {showBudgetEditor && (
+                <section className="dashboard-card budget-editor-card">
+
+                    <div className="section-heading">
+                        <div>
+                            <h2>Monthly budget</h2>
+
+                            <p className="budget-editor-description">
+                                Set a spending limit for each
+                                category.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="budget-editor-grid">
+
+                        {categorySettings.map(category => (
+                            <div
+                                className="budget-editor-field"
+                                key={category.name}
+                            >
+                                <label>
+                                    {category.name}
+                                </label>
+
+                                <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    value={
+                                        draftBudget[
+                                            category.name
+                                            ] || ''
+                                    }
+                                    placeholder="0"
+                                    onChange={event =>
+                                        setDraftBudget(
+                                            previous => ({
+                                                ...previous,
+                                                [category.name]:
+                                                event.target
+                                                    .value
+                                            })
+                                        )
+                                    }
+                                />
+                            </div>
+                        ))}
+
+                    </div>
+
+                    <div className="budget-editor-actions">
+
+                        <button
+                            type="button"
+                            className="expense-cancel-button"
+                            onClick={() =>
+                                setShowBudgetEditor(false)
+                            }
+                        >
+                            Cancel
+                        </button>
+
+                        <button
+                            type="button"
+                            className="expense-save-button"
+                            onClick={saveBudget}
+                        >
+                            Save budget
+                        </button>
+
+                    </div>
+
+                </section>
+            )}
+
             <div className="dashboard-top-row">
 
                 <div className="dashboard-card total-assets-card">
 
                     <div className="card-top-line">
-                        <span>Total assets</span>
+                        <span>
+                            Total connected bank assets
+                        </span>
+
                         <span>USD</span>
                     </div>
 
                     <div className="total-assets-value">
-                        <h2>$42,580.00</h2>
-                        <span className="positive-change">
-              ↗ 4.2%
-            </span>
+
+                        <h2>
+                            {formatMoney(bankTotal)}
+                        </h2>
+
+                        {bankAccounts.length > 0 && (
+                            <span className="positive-change">
+                                Plaid Sandbox
+                            </span>
+                        )}
+
                     </div>
 
                     <hr />
@@ -128,18 +503,37 @@ function Dashboard() {
                     <div className="asset-details">
 
                         <div>
-                            <small>Card accounts</small>
-                            <strong>$5,530</strong>
+                            <small>
+                                Bank accounts
+                            </small>
+
+                            <strong>
+                                {formatMoney(
+                                    otherBankTotal
+                                )}
+                            </strong>
                         </div>
 
                         <div>
-                            <small>Savings</small>
-                            <strong>$17,050</strong>
+                            <small>
+                                Savings
+                            </small>
+
+                            <strong>
+                                {formatMoney(
+                                    savingsTotal
+                                )}
+                            </strong>
                         </div>
 
                         <div>
-                            <small>Investments</small>
-                            <strong>$20,000</strong>
+                            <small>
+                                Connected accounts
+                            </small>
+
+                            <strong>
+                                {bankAccounts.length}
+                            </strong>
                         </div>
 
                     </div>
@@ -153,75 +547,159 @@ function Dashboard() {
                 <section className="dashboard-card budget-plan-card">
 
                     <div className="section-heading">
-                        <h2>Expense budget plans</h2>
+
+                        <h2>
+                            Expense budget plans
+                        </h2>
 
                         <button
                             type="button"
                             className="text-button"
+                            onClick={openBudgetEditor}
                         >
                             Manage plans
                             <Icon icon="mdi:arrow-top-right" />
                         </button>
+
                     </div>
 
                     <div className="budget-summary">
 
                         <div>
-                            <small>Monthly spending</small>
+                            <small>
+                                Monthly spending
+                            </small>
 
                             <div>
-                                <strong>$3,150</strong>
-                                <span> / $4,200</span>
+                                <strong>
+                                    {formatMoney(
+                                        monthlySpent
+                                    )}
+                                </strong>
+
+                                <span>
+                                    {' / '}
+                                    {formatMoney(
+                                        totalBudget
+                                    )}
+                                </span>
                             </div>
                         </div>
 
                         <div className="left-to-spend">
-                            <small>Left to spend</small>
-                            <strong>$1,050</strong>
+                            <small>
+                                Left to spend
+                            </small>
+
+                            <strong>
+                                {formatMoney(
+                                    leftToSpend
+                                )}
+                            </strong>
                         </div>
 
                     </div>
 
-                    <div className="budget-category-grid">
+                    {totalBudget > 0 ? (
+                        <div className="budget-category-grid">
 
-                        {budgetCategories.map((category) => (
-                            <div
-                                className="budget-category"
-                                key={category.name}
-                            >
-
-                                <div className="budget-category-info">
-
-                                    <div className="category-icon">
-                                        <Icon icon={category.icon} />
-                                    </div>
-
-                                    <div>
-                                        <strong>{category.name}</strong>
-                                        <small>{category.amount}</small>
-                                    </div>
-
-                                    <span className="category-percent">
-                    {category.percent}%
-                  </span>
-
-                                </div>
-
-                                <div className="progress-track">
+                            {budgetCategories
+                                .filter(
+                                    category =>
+                                        category.limit > 0 ||
+                                        category.spent > 0
+                                )
+                                .map(category => (
                                     <div
-                                        className="progress-fill"
-                                        style={{ width: `${category.percent}%` }}
-                                    />
-                                </div>
+                                        className="budget-category"
+                                        key={
+                                            category.name
+                                        }
+                                    >
 
-                            </div>
-                        ))}
+                                        <div className="budget-category-info">
 
-                    </div>
+                                            <div className="category-icon">
+                                                <Icon
+                                                    icon={
+                                                        category.icon
+                                                    }
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <strong>
+                                                    {
+                                                        category.name
+                                                    }
+                                                </strong>
+
+                                                <small>
+                                                    {formatMoney(
+                                                        category.spent
+                                                    )}
+                                                    {' of '}
+                                                    {formatMoney(
+                                                        category.limit
+                                                    )}
+                                                </small>
+                                            </div>
+
+                                            <span className="category-percent">
+                                                {
+                                                    category.percent
+                                                }
+                                                %
+                                            </span>
+
+                                        </div>
+
+                                        <div className="progress-track">
+                                            <div
+                                                className="progress-fill"
+                                                style={{
+                                                    width: `${category.percent}%`
+                                                }}
+                                            />
+                                        </div>
+
+                                    </div>
+                                ))}
+
+                        </div>
+                    ) : (
+                        <div className="dashboard-budget-empty">
+                            No monthly budget has been created
+                            yet. Select{' '}
+                            <strong>
+                                New budget
+                            </strong>{' '}
+                            to create one.
+                        </div>
+                    )}
 
                     <div className="budget-message">
-                        <Icon icon="mdi:check-circle-outline" />
-                        75% of your budget used. Every category is within its limit.
+
+                        <Icon
+                            icon={
+                                totalBudget === 0
+                                    ? 'mdi:information-outline'
+                                    : monthlySpent <=
+                                    totalBudget
+                                        ? 'mdi:check-circle-outline'
+                                        : 'mdi:alert-circle-outline'
+                            }
+                        />
+
+                        {totalBudget === 0
+                            ? 'Create a monthly budget to start tracking your limits.'
+                            : monthlySpent <= totalBudget
+                                ? `${budgetUsed}% of your monthly budget used.`
+                                : `You are ${formatMoney(
+                                    monthlySpent -
+                                    totalBudget
+                                )} over your monthly budget.`}
+
                     </div>
 
                 </section>
@@ -229,7 +707,10 @@ function Dashboard() {
                 <section className="dashboard-card spending-card">
 
                     <div className="section-heading">
-                        <h2>Monthly spending</h2>
+
+                        <h2>
+                            Monthly spending
+                        </h2>
 
                         <button
                             type="button"
@@ -238,53 +719,106 @@ function Dashboard() {
                             Last 6 months
                             <Icon icon="mdi:arrow-top-right" />
                         </button>
+
                     </div>
 
                     <div className="spending-summary">
 
                         <div>
-                            <strong>$3,150.00</strong>
-                            <small>September 2026</small>
+                            <strong>
+                                {formatMoney(
+                                    monthlySpent
+                                )}
+                            </strong>
+
+                            <small>
+                                {monthYear}
+                            </small>
                         </div>
 
                         <div className="spending-change">
-                            <strong>↘ 11.0%</strong>
-                            <small>vs. last month</small>
+
+                            {previousMonthTotal > 0 ? (
+                                <>
+                                    <strong>
+                                        {spendingDifference <= 0
+                                            ? '↘'
+                                            : '↗'}{' '}
+                                        {spendingChange}%
+                                    </strong>
+
+                                    <small>
+                                        vs. last month
+                                    </small>
+                                </>
+                            ) : (
+                                <>
+                                    <strong>—</strong>
+
+                                    <small>
+                                        No previous data
+                                    </small>
+                                </>
+                            )}
+
                         </div>
 
                     </div>
 
                     <div className="spending-chart">
 
-                        {spendingMonths.map((item) => (
-                            <div
-                                className="chart-column"
-                                key={item.month}
-                            >
+                        {spendingMonths.map(
+                            (item, index) => (
+                                <div
+                                    className="chart-column"
+                                    key={`${item.month}-${index}`}
+                                >
 
-                                <div className="chart-bar-area">
-                                    <div
+                                    <div className="chart-bar-area">
+                                        <div
+                                            className={
+                                                item.current
+                                                    ? 'chart-bar current'
+                                                    : 'chart-bar'
+                                            }
+                                            style={{
+                                                height: `${item.height}%`
+                                            }}
+                                        />
+                                    </div>
+
+                                    <span
                                         className={
                                             item.current
-                                                ? 'chart-bar current'
-                                                : 'chart-bar'
+                                                ? 'current-month'
+                                                : ''
                                         }
-                                        style={{ height: `${item.height}%` }}
-                                    />
+                                    >
+                                        {item.month}
+                                    </span>
+
                                 </div>
-
-                                <span className={item.current ? 'current-month' : ''}>
-                  {item.month}
-                </span>
-
-                            </div>
-                        ))}
+                            )
+                        )}
 
                     </div>
 
                     <div className="spending-note">
+
                         <Icon icon="mdi:auto-awesome" />
-                        $390 less spent than August. Small changes add up.
+
+                        {previousMonthTotal === 0
+                            ? 'Add expenses over time to build your monthly spending history.'
+                            : spendingDifference <= 0
+                                ? `${formatMoney(
+                                    Math.abs(
+                                        spendingDifference
+                                    )
+                                )} less spent than last month.`
+                                : `${formatMoney(
+                                    spendingDifference
+                                )} more spent than last month.`}
+
                     </div>
 
                 </section>
@@ -292,48 +826,91 @@ function Dashboard() {
                 <section className="dashboard-card transactions-card">
 
                     <div className="section-heading">
-                        <h2>Recent transactions</h2>
+
+                        <h2>
+                            Recent transactions
+                        </h2>
 
                         <button
                             type="button"
                             className="text-button"
+                            onClick={() => {
+                                window.location.href =
+                                    '/expenses'
+                            }}
                         >
                             View all
                             <Icon icon="mdi:arrow-top-right" />
                         </button>
+
                     </div>
 
                     <div className="transaction-list">
 
-                        {transactions.map((transaction) => (
-                            <div
-                                className="transaction-row"
-                                key={transaction.name}
-                            >
+                        {recentTransactions.length > 0 ? (
+                            recentTransactions.map(
+                                transaction => (
+                                    <div
+                                        className="transaction-row"
+                                        key={
+                                            transaction.id
+                                        }
+                                    >
 
-                                <div className="transaction-main">
+                                        <div className="transaction-main">
 
-                                    <div className="transaction-icon">
-                                        <Icon icon={transaction.icon} />
+                                            <div className="transaction-icon">
+                                                <Icon
+                                                    icon={getCategoryIcon(
+                                                        transaction.category
+                                                    )}
+                                                />
+                                            </div>
+
+                                            <div>
+                                                <strong>
+                                                    {
+                                                        transaction.description
+                                                    }
+                                                </strong>
+
+                                                <small>
+                                                    {
+                                                        transaction.category
+                                                    }
+                                                </small>
+                                            </div>
+
+                                        </div>
+
+                                        <span className="transaction-date">
+                                            {new Date(
+                                                `${transaction.date}T00:00:00`
+                                            ).toLocaleDateString(
+                                                'en-US',
+                                                {
+                                                    month: 'short',
+                                                    day: 'numeric'
+                                                }
+                                            )}
+                                        </span>
+
+                                        <strong className="transaction-amount">
+                                            -
+                                            {formatMoney(
+                                                transaction.amount
+                                            )}
+                                        </strong>
+
                                     </div>
-
-                                    <div>
-                                        <strong>{transaction.name}</strong>
-                                        <small>{transaction.category}</small>
-                                    </div>
-
-                                </div>
-
-                                <span className="transaction-date">
-                  {transaction.date}
-                </span>
-
-                                <strong className="transaction-amount">
-                                    {transaction.amount}
-                                </strong>
-
+                                )
+                            )
+                        ) : (
+                            <div className="dashboard-budget-empty">
+                                No expenses have been
+                                recorded yet.
                             </div>
-                        ))}
+                        )}
 
                     </div>
 
@@ -342,15 +919,20 @@ function Dashboard() {
                 <section className="dashboard-card savings-card">
 
                     <div className="section-heading">
-                        <h2>A cushion for what's next</h2>
+
+                        <h2>
+                            A cushion for what&apos;s next
+                        </h2>
 
                         <button
                             type="button"
                             className="text-button"
+                            onClick={openBudgetEditor}
                         >
-                            View goals
+                            Manage budget
                             <Icon icon="mdi:arrow-top-right" />
                         </button>
+
                     </div>
 
                     <div className="savings-title">
@@ -360,8 +942,14 @@ function Dashboard() {
                         </div>
 
                         <div>
-                            <strong>General Savings</strong>
-                            <small>Peace of mind, one deposit at a time.</small>
+                            <strong>
+                                Monthly budget remaining
+                            </strong>
+
+                            <small>
+                                Room left in this month&apos;s
+                                spending plan.
+                            </small>
                         </div>
 
                     </div>
@@ -369,20 +957,47 @@ function Dashboard() {
                     <div className="savings-progress-heading">
 
                         <div>
-                            <strong>$8,050</strong>
-                            <span> / $10,000</span>
+                            <strong>
+                                {formatMoney(
+                                    leftToSpend
+                                )}
+                            </strong>
+
+                            <span>
+                                {' / '}
+                                {formatMoney(
+                                    totalBudget
+                                )}
+                            </span>
                         </div>
 
-                        <span>80.5%</span>
+                        <span>
+                            {remainingPercent}%
+                        </span>
 
                     </div>
 
                     <div className="savings-progress">
-                        <div className="savings-progress-fill" />
+
+                        <div
+                            className="savings-progress-fill"
+                            style={{
+                                width: `${remainingPercent}%`
+                            }}
+                        />
+
                     </div>
 
                     <p className="savings-note">
-                        Just $1,950 to go. Included in your $17,050 savings balance.
+
+                        {totalBudget === 0
+                            ? 'Create a monthly budget to begin tracking your remaining spending room.'
+                            : leftToSpend > 0
+                                ? `${formatMoney(
+                                    leftToSpend
+                                )} remains in your budget this month.`
+                                : 'Your monthly budget has been fully used.'}
+
                     </p>
 
                 </section>
@@ -391,14 +1006,17 @@ function Dashboard() {
 
             <div className="dashboard-footer">
 
-        <span>
-          Last synced Sep 30, 2026 at 9:41 AM · All amounts in USD
-        </span>
+                <span>
+                    Updated{' '}
+                    {now.toLocaleDateString('en-US')}
+                    {' · '}
+                    All amounts in USD
+                </span>
 
                 <span>
-          <Icon icon="mdi:lock-outline" />
-          Your money. Your peace of mind.
-        </span>
+                    <Icon icon="mdi:lock-outline" />
+                    Your money. Your peace of mind.
+                </span>
 
             </div>
 

@@ -170,6 +170,23 @@ function Profile() {
         } catch (error) {
             setErrorMessage(error.message)
         }
+
+        const reader = new FileReader()
+
+        reader.onload = () => {
+            setPhoto(reader.result)
+
+            localStorage.setItem(
+                'money-profile-photo',
+                reader.result
+            )
+
+            window.dispatchEvent(
+                new Event('profile-updated')
+            )
+        }
+
+        reader.readAsDataURL(file)
     }
 
     const initials =
@@ -246,11 +263,18 @@ function Profile() {
                 </div>
             </div>
 
-            <form className="profile-details-card" onSubmit={handleSave}>
+            <form
+                className="profile-details-card"
+                onSubmit={handleSave}
+            >
 
                 <div className="profile-section-heading">
                     <h2>Personal details</h2>
-                    <p>Used on statements and for verifying your identity.</p>
+
+                    <p>
+                        Used on statements and for verifying your
+                        identity.
+                    </p>
                 </div>
 
                 <div className="profile-form-grid">

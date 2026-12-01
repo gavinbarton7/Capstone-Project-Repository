@@ -2,6 +2,43 @@ import { useEffect, useState } from 'react'
 
 function UserPanel() {
     const [user, setUser] = useState(null)
+    const [photo, setPhoto] = useState(null)
+
+
+    function loadSavedProfile() {
+        try {
+            const storedProfile =
+                localStorage.getItem('money-profile')
+
+            const savedProfile = storedProfile
+                ? JSON.parse(storedProfile)
+                : {}
+
+            setUser(currentUser => ({
+                ...currentUser,
+                first_name:
+                    savedProfile.firstName ||
+                    currentUser?.first_name ||
+                    currentUser?.firstName ||
+                    '',
+                last_name:
+                    savedProfile.lastName ||
+                    currentUser?.last_name ||
+                    currentUser?.lastName ||
+                    ''
+            }))
+
+            const savedPhoto =
+                localStorage.getItem('money-profile-photo')
+
+            setPhoto(savedPhoto || null)
+        } catch (error) {
+            console.error(
+                'Unable to load saved profile:',
+                error
+            )
+        }
+    }
 
     useEffect(() => {
         async function loadUser() {
@@ -12,20 +49,83 @@ function UserPanel() {
 
                 if (response.ok) {
                     const data = await response.json()
+                    const currentUser = data.user || data
 
-                    // Handles either { user: {...} } or just {...}
-                    setUser(data.user || data)
+                    let savedProfile = {}
+
+                    try {
+                        const storedProfile =
+                            localStorage.getItem(
+                                'money-profile'
+                            )
+
+                        savedProfile = storedProfile
+                            ? JSON.parse(storedProfile)
+                            : {}
+                    } catch {
+                        savedProfile = {}
+                    }
+
+                    setUser({
+                        ...currentUser,
+                        first_name:
+                            savedProfile.firstName ||
+                            currentUser.first_name ||
+                            currentUser.firstName ||
+                            '',
+                        last_name:
+                            savedProfile.lastName ||
+                            currentUser.last_name ||
+                            currentUser.lastName ||
+                            ''
+                    })
+
+                    const savedPhoto =
+                        localStorage.getItem(
+                            'money-profile-photo'
+                        )
+
+                    setPhoto(savedPhoto || null)
                 }
             } catch (error) {
-                console.error('Unable to load user:', error)
+                console.error(
+                    'Unable to load user:',
+                    error
+                )
             }
         }
 
         loadUser()
     }, [])
 
-    const firstName = user?.first_name || user?.firstName || ''
-    const lastName = user?.last_name || user?.lastName || ''
+
+    useEffect(() => {
+        function handleProfileUpdated() {
+            loadSavedProfile()
+        }
+
+        window.addEventListener(
+            'profile-updated',
+            handleProfileUpdated
+        )
+
+        return () => {
+            window.removeEventListener(
+                'profile-updated',
+                handleProfileUpdated
+            )
+        }
+    }, [])
+
+    const firstName =
+        user?.first_name ||
+        user?.firstName ||
+        ''
+
+    const lastName =
+        user?.last_name ||
+        user?.lastName ||
+        ''
 
     const fullName =
         `${firstName} ${lastName}`.trim() ||
@@ -47,7 +147,15 @@ function UserPanel() {
         <aside className="user-panel">
 
             <div className="user-avatar">
-                {initials}
+                {photo ? (
+                    <img
+                        src={photo}
+                        alt="Profile"
+                        className="user-avatar-image"
+                    />
+                ) : (
+                    initials
+                )}
             </div>
 
             <strong>{fullName}</strong>
@@ -56,7 +164,10 @@ function UserPanel() {
                 Personal account
             </span>
 
-            <button className="account-selector">
+            <button
+                type="button"
+                className="account-selector"
+            >
                 Owner account
             </button>
 
