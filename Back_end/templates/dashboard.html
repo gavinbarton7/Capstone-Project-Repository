@@ -3,226 +3,187 @@
 <head>
   <title>Dashboard</title>
   <style>
-    .item-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
-    .title-input { width: 60%; padding: 6px; font-weight: bold; box-sizing: border-box; }
-    .amount-input { width: 100%; padding: 10px; box-sizing: border-box; }
-
-    #create-form {
-      width: 320px;
-      margin-top: 15px;
-      padding: 12px;
-      border: 2px solid #333;
-      background: #f2f2f2;
-    }
-    .add-btn { width: 32px; height: 32px; font-size: 20px; cursor: pointer; }
-
-    #budget-display { margin-top: 20px; }
-    .budget-card {
-      width: 360px;
-      padding: 12px 14px;
-      border: 2px solid #333;
-      background: #fafafa;
-    }
-    .card-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 12px;
-    }
-    .card-header h2 { margin: 0; font-size: 18px; }
-    .item { margin-bottom: 10px; }
-    .item .title { font-weight: bold; }
-    .muted { color: #777; font-size: 13px; margin-top: 10px; }
+    .row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .card { border: 1px solid #999; padding: 12px 16px; margin: 14px 0; max-width: 560px; }
+    .figures { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 8px; }
+    .figures small { display: block; color: #666; }
+    #budget-form { border: 2px solid #333; background: #f2f2f2; padding: 12px; margin: 12px 0; max-width: 420px; }
+    #budget-form label { display: flex; justify-content: space-between; gap: 10px; margin: 6px 0; }
+    .bar { background: #ddd; height: 10px; border-radius: 5px; overflow: hidden; margin: 4px 0 12px; }
+    .bar > div { height: 100%; background: #2d7d46; }
+    .bar > div.over { background: #b00020; }
+    .line { display: flex; justify-content: space-between; gap: 12px; }
+    .recent { list-style: none; padding: 0; }
+    .recent li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid #eee; }
+    .recent .cat { color: #666; }
+    .chart { display: flex; align-items: flex-end; gap: 14px; height: 150px; margin-top: 10px; }
+    .chart .col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; font-size: 12px; }
+    .chart .col div { width: 34px; background: #9bb; }
+    .chart .col.current div { background: #2d7d46; }
   </style>
 </head>
 <body>
-  <nav> <a href="/profile">Profile</a> | <a href="/setting">Setting</a></nav>
-  <nav><a href="/dashboard">Dashboard</a> | <a href="/budget">Budget</a> | <a href="/expenses">Expenses</a> | <a href="/logout">Log out</a></nav>
+  {% include "_nav.html" %}
   <h1>Dashboard</h1>
   <p>Welcome, {{ user.first_name }} {{ user.last_name }}!</p>
 
-  <button id="create-btn">Create Budget</button>
-
-  <!-- Shown only while the user is making a new budget -->
-  <div id="create-form" hidden>
-    <div id="create-rows"></div>
-    <button id="add-row-btn" class="add-btn">+</button>
+  <!-- Month + year next to the New budget button -->
+  <div class="row">
+    <h2 id="month-label"></h2>
+    <button type="button" id="new-budget-btn">New budget</button>
   </div>
 
-  <!-- The one budget that is displayed -->
-  <div id="budget-display"></div>
+  <!-- New budget: the 9 boxes. Nothing is sent until Save budget. Cancel just closes it. -->
+  <form id="budget-form" hidden>
+    <h3>New budget</h3>
+    <div id="budget-inputs"></div>
+    <button type="button" id="cancel-budget-btn">Cancel</button>
+    <button type="submit">Save budget</button>
+    <p id="budget-message"></p>
+  </form>
+
+  <!-- Total connected bank assets (Plaid or typed-in accounts) -->
+  <div class="card">
+    <small>Total connected bank assets</small>
+    <h2 id="assets-total">$0.00</h2>
+    <div class="figures">
+      <div><small>Bank accounts</small><strong id="assets-bank">$0.00</strong></div>
+      <div><small>Savings</small><strong id="assets-savings">$0.00</strong></div>
+      <div><small>Connected accounts</small><strong id="assets-count">0</strong></div>
+    </div>
+  </div>
+
+  <!-- Expense budget plans: with no plan only the two top figures are shown -->
+  <div class="card">
+    <h3>Expense budget plans</h3>
+    <div class="line"><span>Monthly spending</span><strong id="monthly-spending">$0.00</strong></div>
+    <div class="line"><span>Left to spend</span><strong id="left-to-spend">$0.00</strong></div>
+    <div id="plan-categories"></div>
+  </div>
+
+  <div class="card">
+    <div class="line"><h3>Recent transactions</h3><a href="/expenses">View all</a></div>
+    <ul class="recent" id="recent"></ul>
+    <p id="no-recent">No transactions yet.</p>
+  </div>
+
+  <div class="card">
+    <h3>Monthly spending</h3>
+    <p><span id="chart-current-month"></span>: <strong id="chart-current-total">$0.00</strong></p>
+    <div class="chart" id="chart"></div>
+  </div>
 
   <script>
-    let budgets = [];
-    let creating = false;
-    let managing = false;
-
-    const display = document.getElementById("budget-display");
-    const createBtn = document.getElementById("create-btn");
-    const createForm = document.getElementById("create-form");
-    const rowsEl = document.getElementById("create-rows");
-
-    // ---------- Helpers ----------
-
-    async function api(url, method, body) {
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: body ? JSON.stringify(body) : undefined,
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || "Request failed");
-      }
-      return res.json();
-    }
-
-    function cleanAmount(text) {
-      let s = text.replace(/[^0-9.]/g, "");
-      const i = s.indexOf(".");
-      if (i !== -1) s = s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, "");
-      return s;
-    }
+    const $ = (id) => document.getElementById(id);
+    const form = $("budget-form");
 
     function money(n) {
-      return "$" + n.toLocaleString(undefined, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
+      return "$" + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (text !== undefined) node.textContent = text;        // never as HTML
+      if (className) node.className = className;
+      return node;
+    }
+
+    async function load() {
+      const res = await fetch("/api/dashboard");
+      if (!res.ok) return;
+      const d = await res.json();
+
+      $("month-label").textContent = d.month_label;
+
+      // assets
+      $("assets-total").textContent = money(d.assets.total);
+      $("assets-bank").textContent = money(d.assets.bank_balance);
+      $("assets-savings").textContent = money(d.assets.savings);
+      $("assets-count").textContent = d.assets.connected_accounts;
+
+      // budget plan: "$spent/$total" under Monthly spending, one bar per budgeted category
+      const b = d.budget;
+      $("monthly-spending").textContent = b.exists ? money(b.monthly_spent) + "/" + money(b.total_budget) : money(b.monthly_spent);
+      $("left-to-spend").textContent = money(b.left_to_spend);
+      const box = $("plan-categories");
+      box.replaceChildren();
+      b.categories.forEach(c => {
+        const line = el("div", undefined, "line");
+        line.append(el("strong", c.name), el("span", money(c.spent) + "/" + money(c.limit)));
+        const bar = el("div", undefined, "bar");
+        const fill = el("div", undefined, c.over_budget ? "over" : "");
+        fill.style.width = c.percent + "%";
+        bar.append(fill);
+        box.append(line, bar);
+      });
+
+      // recent transactions: newest first, description bold, category plain, date + minus amount on the right
+      const list = $("recent");
+      list.replaceChildren();
+      d.recent_transactions.forEach(t => {
+        const li = el("li");
+        const left = el("div");
+        left.append(el("strong", t.description), el("br"), el("span", t.category, "cat"));
+        const right = el("div");
+        right.append(el("span", t.date_display), el("br"), el("span", t.amount_display));
+        li.append(left, right);
+        list.append(li);
+      });
+      $("no-recent").hidden = d.recent_transactions.length > 0;
+
+      // the 6 month chart
+      const chart = $("chart");
+      chart.replaceChildren();
+      const biggest = Math.max(1, ...d.monthly_spending.map(m => m.total));
+      d.monthly_spending.forEach(m => {
+        const col = el("div", undefined, "col" + (m.current ? " current" : ""));
+        const bar = el("div");
+        bar.style.height = (m.total > 0 ? Math.max(8, Math.round(m.total / biggest * 100)) : 3) + "%";
+        bar.title = money(m.total);
+        col.append(bar, el("span", m.month));
+        chart.append(col);
+        if (m.current) {
+          $("chart-current-month").textContent = m.month;
+          $("chart-current-total").textContent = money(m.total);
+        }
       });
     }
 
-    function makeEl(tag, className, text) {
-      const el = document.createElement(tag);
-      if (className) el.className = className;
-      if (text !== undefined) el.textContent = text;
-      return el;
-    }
-
-    // One row = bold title bar + longer amount bar with "$" built in
-    function addRow(container, title = "", amount = "") {
-      const row = makeEl("div", "item-row");
-
-      const t = makeEl("input", "title-input");
-      t.type = "text";
-      t.placeholder = "Budget title";
-      t.value = title;
-
-      const a = makeEl("input", "amount-input");
-      a.type = "text";
-      a.inputMode = "decimal";
-      a.value = "$" + amount;
-      a.addEventListener("input", () => {
-        const v = "$" + cleanAmount(a.value);
-        if (a.value !== v) a.value = v;   // keeps the $ and only allows numbers
+    // ---------- New budget / Cancel / Save budget ----------
+    $("new-budget-btn").addEventListener("click", async () => {
+      const res = await fetch("/api/budget");
+      const data = await res.json();
+      const inputs = $("budget-inputs");
+      inputs.replaceChildren();
+      data.budget.template.forEach(box => {                  // the 9 categories, in order
+        const label = el("label");
+        label.append(el("span", box.name));
+        const input = document.createElement("input");
+        input.name = box.name;
+        input.type = "number"; input.min = "0"; input.step = "0.01"; input.placeholder = "0.00";
+        input.value = box.limit > 0 ? box.limit : "";
+        label.append(input);
+        inputs.append(label);
       });
-
-      row.append(t, a);
-      container.appendChild(row);
-    }
-
-    function readRows(container) {
-      return [...container.querySelectorAll(".item-row")]
-        .map(row => ({
-          title: row.querySelector(".title-input").value.trim(),
-          amount: parseFloat(row.querySelector(".amount-input").value.slice(1)) || 0,
-        }))
-        .filter(item => item.title || item.amount);
-    }
-
-    // ---------- Display the budget ----------
-
-    function renderDisplay() {
-      display.replaceChildren();
-
-      if (budgets.length === 0) {
-        display.appendChild(makeEl("p", "muted", "No budget yet. Click Create Budget to make one."));
-        return;
-      }
-
-      // The oldest budget keeps priority; newer ones stay stored in the background
-      const budget = budgets[0];
-
-      const card = makeEl("div", "budget-card");
-      const header = makeEl("div", "card-header");
-      header.appendChild(makeEl("h2", "", "Current Budget"));
-
-      const manageBtn = makeEl("button", "", managing ? "Save" : "Manage Budget");
-      header.appendChild(manageBtn);
-      card.appendChild(header);
-
-      if (managing) {
-        const rows = makeEl("div");
-        budget.items.forEach(item => addRow(rows, item.title, String(item.amount)));
-        card.appendChild(rows);
-
-        manageBtn.addEventListener("click", async () => {
-          const items = readRows(rows);
-          if (!items.length) { alert("A budget needs at least one item."); return; }
-          try {
-            await api("/api/budgets/" + budget.id, "PUT", { items });
-            managing = false;
-            await loadBudgets();
-          } catch (e) { alert(e.message); }
-        });
-      } else {
-        budget.items.forEach(item => {
-          const el = makeEl("div", "item");
-          el.appendChild(makeEl("div", "title", item.title || "(untitled)"));
-          el.appendChild(makeEl("div", "", money(item.amount)));
-          card.appendChild(el);
-        });
-
-        manageBtn.addEventListener("click", () => {
-          managing = true;
-          renderDisplay();
-        });
-      }
-
-      if (budgets.length > 1) {
-        const others = budgets.length - 1;
-        card.appendChild(makeEl("div", "muted", others + " other budget(s) stored in the background"));
-      }
-
-      display.appendChild(card);
-    }
-
-    async function loadBudgets() {
-      try {
-        const data = await api("/api/budgets", "GET");
-        budgets = data.budgets;
-      } catch (e) {
-        budgets = [];
-      }
-      renderDisplay();
-    }
-
-    // ---------- Create / Confirm ----------
-
-    createBtn.addEventListener("click", async () => {
-      if (!creating) {
-        creating = true;
-        createBtn.textContent = "Confirm";
-        rowsEl.replaceChildren();
-        addRow(rowsEl);
-        createForm.hidden = false;
-        return;
-      }
-
-      const items = readRows(rowsEl);
-      if (!items.length) { alert("Add a title or an amount first."); return; }
-
-      try {
-        await api("/api/budgets", "POST", { items });
-        creating = false;
-        createBtn.textContent = "Create Budget";
-        createForm.hidden = true;
-        await loadBudgets();
-      } catch (e) { alert(e.message); }
+      $("budget-message").textContent = "";
+      form.hidden = false;
+    });
+    $("cancel-budget-btn").addEventListener("click", () => { form.hidden = true; });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const limits = {};
+      form.querySelectorAll("#budget-inputs input").forEach(i => { limits[i.name] = i.value; });
+      const res = await fetch("/api/budget", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ limits }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { $("budget-message").textContent = data.error || "Could not save the budget."; return; }
+      form.hidden = true;
+      load();
     });
 
-    document.getElementById("add-row-btn").addEventListener("click", () => addRow(rowsEl));
-
-    loadBudgets();
+    load();
   </script>
 </body>
 </html>

@@ -13,7 +13,9 @@ from pathlib import Path
 
 import pytest
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
+# This file works both in the same folder as app.py and inside a tests/ subfolder.
+_HERE = Path(__file__).resolve().parent
+BACKEND_DIR = _HERE if (_HERE / "app.py").exists() else _HERE.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
 from app import create_app  # noqa: E402
@@ -249,7 +251,7 @@ def test_settings_defaults_and_options(client):
     assert body["settings"]["language"] == "en-US"
     assert body["settings"]["date_format"] == "MM/DD/YYYY"
     assert body["settings"]["week_start"] == "sunday"
-    assert [o["value"] for o in body["options"]["languages"]] == ["en-US", "es", "fr"]
+    assert [o["value"] for o in body["options"]["languages"]] == ["en-US", "en-GB", "es", "fr"]
     assert len(body["options"]["week_starts"]) == 7
 
 

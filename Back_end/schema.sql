@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS users (
     street_address TEXT,
     city           TEXT,
     state          TEXT,
-    zip_code       TEXT                          -- text so 02134 keeps its leading 0
+    zip_code       TEXT,                         -- text so 02134 keeps its leading 0
+    photo          TEXT                          -- profile picture as a data URL (JPG/PNG); NULL = show the initial
 ) STRICT;
 
 -- ---------------------------------------------------------------------------
@@ -35,9 +36,12 @@ CREATE TABLE IF NOT EXISTS users (
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS user_settings (
     user_id     INTEGER PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
-    language    TEXT    NOT NULL DEFAULT 'en-US',        -- 'en-US', 'es', 'fr'
+    language    TEXT    NOT NULL DEFAULT 'en-US',        -- 'en-US', 'en-GB', 'es', 'fr'
     date_format TEXT    NOT NULL DEFAULT 'MM/DD/YYYY',   -- or 'DD/MM/YYYY', 'YYYY-MM-DD'
-    week_start  TEXT    NOT NULL DEFAULT 'sunday'        -- 'sunday' ... 'saturday'
+    week_start  TEXT    NOT NULL DEFAULT 'sunday',       -- 'sunday' ... 'saturday'
+    email_notifications INTEGER DEFAULT 1,               -- 1 = on, 0 = off (saved only, sends nothing yet)
+    budget_alerts       INTEGER DEFAULT 1                -- 1 = on, 0 = off (saved only, sends nothing yet)
+    -- NEW SETTING? add its column here AND in ADDED_COLUMNS (db_connection.py), then see settings_routes.py
 ) STRICT;
 
 -- ---------------------------------------------------------------------------
@@ -62,7 +66,8 @@ CREATE TABLE IF NOT EXISTS plaid_items (
     plaid_item_id    TEXT    NOT NULL UNIQUE,    -- id assigned by Plaid
     access_token     TEXT    NOT NULL,           -- store encrypted, never plain text
     institution_name TEXT    NOT NULL,
-    created_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+    created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    sync_cursor      TEXT                        -- Plaid /transactions/sync bookmark (NULL = never synced)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_plaid_items_user ON plaid_items(user_id);
@@ -81,6 +86,43 @@ CREATE TABLE IF NOT EXISTS bank_accounts (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_bank_accounts_item ON bank_accounts(item_id);
+
+-- ---------------------------------------------------------------------------
+-- tracked_accounts  (the cards & accounts shown on the Expenses and Profile pages)
+--
+-- A user can track at most 5 (see MAX_TRACKED_ACCOUNTS in validation.py and the
+-- trigger below). Each one is EITHER typed in by hand (source 'manual') OR comes
+-- from a Plaid link (source 'plaid', then item_id + plaid_account_id are set).
+-- bank_accounts cannot hold hand-entered cards (it requires Plaid ids), which is
+-- why this is a separate table.
+--
+-- NEVER store a full card number, expiry date or CVV here. last4 is only the last
+-- four digits so the person can tell two cards apart.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS tracked_accounts (
+    tracked_account_id INTEGER PRIMARY KEY,
+    user_id            INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    name               TEXT    NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+    kind               TEXT    NOT NULL CHECK (kind IN ('credit_card', 'checking', 'savings')),
+    last4              TEXT    CHECK (last4 IS NULL OR last4 GLOB '[0-9][0-9][0-9][0-9]'),
+    balance_cents      INTEGER,                  -- NULL = not entered. For a credit card: the amount owed
+    source             TEXT    NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'plaid')),
+    item_id            INTEGER REFERENCES plaid_items(item_id) ON DELETE CASCADE,
+    plaid_account_id   TEXT    UNIQUE,           -- NULL for hand-entered accounts
+    created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    CHECK (source = 'manual' OR (item_id IS NOT NULL AND plaid_account_id IS NOT NULL))
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_tracked_accounts_user ON tracked_accounts(user_id);
+
+-- Backstop for the "max 5 per user" rule (the API checks first and gives a friendly
+-- message). If you change the limit, change it here AND in validation.py.
+CREATE TRIGGER IF NOT EXISTS trg_tracked_accounts_max_five
+BEFORE INSERT ON tracked_accounts
+FOR EACH ROW
+WHEN (SELECT COUNT(*) FROM tracked_accounts WHERE user_id = NEW.user_id) >= 5
+BEGIN
+    SELECT RAISE(ABORT, 'a user can track at most 5 cards/accounts');
+END;
 
 -- ---------------------------------------------------------------------------
 -- transfers  (UC-BUD-02, FR-BUD-002)
@@ -136,10 +178,15 @@ CREATE TABLE IF NOT EXISTS categories (
 ) STRICT;
 
 INSERT OR IGNORE INTO categories (name) VALUES
-    ('Rent/Mortgage'),
-    ('Car'),
+    ('Groceries'),
+    ('Dining'),
+    ('Rent / Mortgage'),
     ('Utilities'),
-    ('Credit Cards');
+    ('Car'),
+    ('Credit Card'),
+    ('Shopping'),
+    ('Entertainment'),
+    ('Other');
 
 -- ---------------------------------------------------------------------------
 -- budgets  (UC-BUD-01, UC-BUD-03)
@@ -181,8 +228,50 @@ CREATE TABLE IF NOT EXISTS expenses (
     description  TEXT,
     expense_date TEXT    NOT NULL                -- 'YYYY-MM-DD'
                  CHECK (expense_date IS date(expense_date)),
-    source       TEXT    NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'plaid'))
+    source       TEXT    NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'plaid')),
+    title        TEXT,                           -- short name, e.g. "Coffee". NULL on older rows
+    tracked_account_id   INTEGER REFERENCES tracked_accounts(tracked_account_id) ON DELETE CASCADE,
+                                                 -- NULL = cash / not tied to a card or account
+    plaid_transaction_id TEXT                    -- Plaid's id, used to avoid duplicates (indexes: db_connection.py)
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_expenses_user_date ON expenses(user_id, expense_date);
 CREATE INDEX IF NOT EXISTS idx_expenses_category  ON expenses(category_id);
+
+-- ---------------------------------------------------------------------------
+-- investment_accounts + investment_holdings  (Investments page, filled from Plaid)
+-- What Plaid's investments product reports for a linked bank/brokerage: the accounts
+-- (brokerage, 401(k), IRA, Roth, ...) and what each one holds. The page only shows
+-- this; it is replaced every time it is refreshed from Plaid (investment_sync.py).
+-- (The older `investments` table above is not used by the Investments page.)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS investment_accounts (
+    investment_account_id INTEGER PRIMARY KEY,
+    user_id          INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    item_id          INTEGER NOT NULL REFERENCES plaid_items(item_id) ON DELETE CASCADE,
+    plaid_account_id TEXT    NOT NULL UNIQUE,
+    name             TEXT    NOT NULL,
+    official_name    TEXT,
+    subtype          TEXT    NOT NULL DEFAULT '',   -- Plaid's: 'brokerage', '401k', 'ira', 'roth', ...
+    mask             TEXT,                          -- last digits Plaid shows, or NULL
+    balance_cents    INTEGER,                       -- current value of the account; NULL = bank did not say
+    currency         TEXT    NOT NULL DEFAULT 'USD',
+    updated_at       TEXT    NOT NULL DEFAULT (datetime('now'))
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_investment_accounts_user ON investment_accounts(user_id);
+CREATE INDEX IF NOT EXISTS idx_investment_accounts_item ON investment_accounts(item_id);
+
+CREATE TABLE IF NOT EXISTS investment_holdings (
+    holding_id            INTEGER PRIMARY KEY,
+    investment_account_id INTEGER NOT NULL REFERENCES investment_accounts(investment_account_id) ON DELETE CASCADE,
+    security_name         TEXT    NOT NULL,
+    ticker                TEXT,                     -- NULL for things without one (cash, some funds)
+    security_type         TEXT    NOT NULL DEFAULT 'other',   -- 'equity', 'etf', 'mutual fund', 'fixed income', 'cash', ...
+    quantity              REAL,                     -- shares / units (can be fractional)
+    price                 REAL,                     -- dollars per unit (may have fractions of a cent)
+    value_cents           INTEGER,
+    cost_basis_cents      INTEGER                   -- what was paid in total; NULL = not known
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_investment_holdings_account ON investment_holdings(investment_account_id);

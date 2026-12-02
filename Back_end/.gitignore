@@ -1,0 +1,9 @@
+# Never commit these (they hold secrets, real people's data or machine-only files)
+.env
+logs/
+venv/
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+cache_money.db
