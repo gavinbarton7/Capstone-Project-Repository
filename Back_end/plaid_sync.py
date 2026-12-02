@@ -36,6 +36,7 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from validation import MAX_TRACKED_ACCOUNTS
+from dev_logging import log_event
 
 MAX_PAGES = 50      # safety stop so a bad cursor can never loop forever
 
@@ -310,7 +311,10 @@ def sync_user(conn, user_id, fetch_page):
     totals = {"added": 0, "modified": 0, "removed": 0, "skipped": 0, "items": 0, "errors": []}
     items = conn.execute(
         "SELECT item_id, user_id, access_token, sync_cursor, institution_name"
-        "  FROM plaid_items WHERE user_id = ?",
+        "  FROM plaid_items WHERE user_id = ?"
+        # a bank linked only for investments has no transactions to pull: leave it out
+        "   AND (EXISTS (SELECT 1 FROM tracked_accounts t WHERE t.item_id = plaid_items.item_id)"
+        "        OR NOT EXISTS (SELECT 1 FROM investment_accounts a WHERE a.item_id = plaid_items.item_id))",
         (user_id,),
     ).fetchall()
     for item in items:
@@ -320,7 +324,7 @@ def sync_user(conn, user_id, fetch_page):
             counts = sync_item(conn, item, fetch_page)
         except Exception as error:               # network trouble, bank needs re-login, ...
             conn.execute("ROLLBACK TO one_item")
-            print("Plaid sync error:", error)
+            log_event("api", "plaid_sync_failed", "ERROR", error=error, institution=item["institution_name"])
             totals["errors"].append(f"Could not update {item['institution_name']}.")
         else:
             for key in ("added", "modified", "removed", "skipped"):

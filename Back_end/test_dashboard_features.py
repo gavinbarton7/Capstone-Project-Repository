@@ -15,7 +15,6 @@ HERE = Path(__file__).resolve().parent
 BACKEND_DIR = HERE if (HERE / "app.py").exists() else HERE.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
-import market_data  # noqa: E402
 from app import create_app  # noqa: E402
 from dashboard_routes import MONTH_NAMES, previous_months  # noqa: E402
 from db_connection import get_connection  # noqa: E402
@@ -31,17 +30,10 @@ PNG = "data:image/png;base64," + base64.b64encode(
 JPG = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"0" * 20).decode()
 
 
-@pytest.fixture(autouse=True)
-def no_network(monkeypatch):
-    monkeypatch.setattr(market_data, "fetch_quotes", lambda tickers: {})
-    market_data.reset_failure_timer()
-    yield
-    market_data.reset_failure_timer()
-
-
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("CACHE_MONEY_DB", str(tmp_path / "test.db"))
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
     return create_app()
 
 
@@ -428,14 +420,9 @@ def test_email_change_still_works_with_the_new_profile_shape(app, client):
 # =============================================================================
 # React investments call, serving the built site, older databases
 # =============================================================================
-def test_plaid_investments_lists_own_holdings(client):
-    assert client.get("/api/plaid/investments").get_json() == {"investments": []}
-    with get_connection() as conn:
-        uid = conn.execute("SELECT user_id FROM users").fetchone()[0]
-        conn.execute("INSERT INTO investments (user_id, type, ticker, value_cents) VALUES (?, 'stock', 'AAPL', 12345)", (uid,))
-        conn.commit()
-    item = client.get("/api/plaid/investments").get_json()["investments"][0]
-    assert (item["symbol"], item["type"], item["value"]) == ("AAPL", "stock", 123.45)
+def test_plaid_investments_is_empty_before_anything_is_linked(client):
+    body = client.get("/api/plaid/investments").get_json()
+    assert body["investments"] == [] and body["total_value"] == 0 and body["has_linked_banks"] is False
 
 
 def test_serves_a_built_react_site_when_there_is_one(tmp_path, monkeypatch):

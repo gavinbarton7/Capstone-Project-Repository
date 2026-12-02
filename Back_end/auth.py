@@ -31,6 +31,7 @@ from flask import Blueprint, g, jsonify, redirect, request
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from db_connection import db
+from dev_logging import log_event
 from validation import (
     pick,
     validate_email,
@@ -92,7 +93,7 @@ def current_user():
     if not token:
         return None
     with db() as conn:
-        return conn.execute(
+        user = conn.execute(
             """
             SELECT u.user_id, u.email, u.first_name, u.last_name, u.created_at,
                    u.phone, u.birthday, u.street_address, u.city, u.state, u.zip_code
@@ -102,6 +103,9 @@ def current_user():
             """,
             (hash_token(token),),
         ).fetchone()
+    if user is None:     # a cookie was sent but no live session matches (expired, signed out, forged)
+        log_event("auth", "session_rejected", level="WARNING", reason="unknown_or_expired_session")
+    return user
 
 
 def login_required(view):
@@ -120,6 +124,7 @@ def login_required(view):
     def wrapped(*args, **kwargs):
         user = current_user()
         if user is None:
+            log_event("auth", "unauthorized", level="WARNING", method=request.method)
             if request.path.startswith("/api/"):
                 return jsonify(error="Not signed in."), 401
             return redirect("/login")
@@ -147,6 +152,8 @@ def create_account(data):
 
     error = error1 or error2 or error3 or error4
     if error:
+        log_event("auth", "register_failed", level="WARNING", email=pick(data, "email"),
+                  reason="validation", message=error)
         return None, error, 400
 
     try:
@@ -158,8 +165,10 @@ def create_account(data):
             )
             user_id = cursor.lastrowid
     except sqlite3.IntegrityError:        # the email column is UNIQUE
+        log_event("auth", "register_failed", level="WARNING", email=email, reason="email_already_used")
         return None, "An account with that email already exists.", 409
 
+    log_event("auth", "register_ok", email=email, new_user_id=user_id)
     user = {"user_id": user_id, "email": email, "first_name": first, "last_name": last}
     return user, None, 201
 
@@ -172,7 +181,12 @@ def check_credentials(email, password):
         user = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     # Always check a hash (a fake one if the email is unknown) so timing does not leak
     password_ok = check_password_hash(user["password_hash"] if user else _DUMMY_HASH, password)
-    return user if (user and password_ok) else None
+    if user and password_ok:
+        return user
+    # The person is only ever told "Incorrect email or password."; the log says which it was
+    log_event("auth", "login_failed", level="WARNING", email=email,
+              reason="wrong_password" if user else "unknown_email")
+    return None
 
 
 def start_session(user_id, remember_me=False):
@@ -186,6 +200,7 @@ def start_session(user_id, remember_me=False):
             " VALUES (?, ?, datetime('now', ?))",
             (user_id, hash_token(token), lifetime),
         )
+    log_event("auth", "login_ok", level="INFO", session_user_id=user_id, remember_me=remember_me)
     return token
 
 
@@ -210,6 +225,7 @@ def end_session(response):
     if token:
         with db() as conn:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_token(token),))
+        log_event("auth", "logout")
     response.delete_cookie(SESSION_COOKIE)
     return response
 

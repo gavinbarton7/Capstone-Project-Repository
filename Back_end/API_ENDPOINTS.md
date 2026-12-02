@@ -27,14 +27,18 @@ Nothing has to be switched by hand. If a built React site exists (`../frontend/d
 | `spa.py` | **New.** Serves the built React site from this same server (optional). |
 | `accounts_routes.py` | The credit cards / accounts a person tracks (max 5). Used by the Expenses and Profile pages. |
 | `expense_routes.py` | Expenses: from the bank (Plaid) and added by hand (cash). |
-| `investment_routes.py` | The Investments page: top 5 ETFs and top 5 mutual funds. |
-| `market_data.py` | Which funds count as "top", and the once-a-day price lookup with its built-in fallback. No Flask in it. |
+| `investment_routes.py` | The Investments page API: the investment accounts (brokerage, 401(k), IRA ...) that Plaid reports. Only displays what was pulled. |
+| `investment_sync.py` | Saves what Plaid's investments product returns and shapes it for the page. No Flask or Plaid library in it, so it is fully testable. |
+| `dev_logging.py` | **New.** The developer-only logs (`logs/auth.log`, `database.log`, `api.log`). See "Developer logs". |
+| `view_logs.py` | **New.** Command-line reader for those logs (`python view_logs.py api --level ERROR`). |
+| `conftest.py` | Test setup: sends test logs to a temporary folder. |
+| `.gitignore` | Keeps `.env`, `logs/`, the database and `venv/` out of git. |
 | `pages.py` | The HTML pages. The only file that serves web pages, and it can be turned off. |
 | `plaid_routes.py` | Bank connection through Plaid (Sandbox): link a bank, then pull its transactions in as expenses. Optional: needs `plaid-python` + keys, otherwise left out automatically. |
 | `plaid_sync.py` | Saves what Plaid returns (accounts and transactions) and holds the rules for what counts as an expense. No Plaid library in it, so it is fully testable. |
 | `schema.sql` | The database tables. |
 | `templates/` | The plain HTML pages. |
-| `test_backend.py`, `test_money_features.py`, `test_dashboard_features.py` | Automatic tests (225 of them). They can sit next to `app.py` or in a `tests/` folder. |
+| `test_backend.py`, `test_money_features.py`, `test_dashboard_features.py`, `test_investments_and_logs.py` | Automatic tests (254 of them). They can sit next to `app.py` or in a `tests/` folder. |
 
 Every `.py` file starts with a comment block explaining what it does, and each function has a short description.
 
@@ -76,6 +80,7 @@ Rebuild (`npm run build`) after changing React code. `SERVE_FRONTEND=0` turns th
 | `FRONTEND_DIST` | Folder of the built React site, when it is not `../frontend/dist`. |
 | `CACHE_MONEY_DB` | Use a different database file. |
 | `COOKIE_SECURE` | `1` marks the sign-in cookie HTTPS-only (use when deployed). |
+| `LOG_DIR` / `LOG_LEVEL` / `LOG_TO_CONSOLE` | Developer logs: folder (default `logs/`), level (default `INFO`), `1` = also print to the terminal. See "Developer logs". |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET` | Plaid keys (repo only), usually in a `.env` file. |
 
 No `SECRET_KEY` is needed any more: sign-in uses a random token stored in the database, not a signed cookie.
@@ -87,7 +92,7 @@ No `SECRET_KEY` is needed any more: sign-in uses a random token stored in the da
 - On every start the app runs `schema.sql` (only creates what is missing, existing data is untouched) and adds any missing profile columns. Keep **one** copy of `schema.sql` per project: in the repo it is `database/schema.sql`.
 - The profile fields live on `users` (`phone`, `birthday`, `street_address`, `city`, `state`, `zip_code`, all optional). Settings live in `user_settings` (`user_id`, `language`, `date_format`, `week_start`), one row per user, created the first time they change a setting.
 - Dates are always stored as `YYYY-MM-DD`. Money is stored as whole cents.
-- **Added for expenses and investments** (see "Database changes" near the end): table `tracked_accounts`, table `fund_quotes`, and new columns on `expenses` and `plaid_items`. An older database gets them automatically on start.
+- **Added for expenses and investments** (see "Database changes" near the end): table `tracked_accounts`, tables `investment_accounts` and `investment_holdings`, and new columns on `expenses` and `plaid_items`. An older database gets them automatically on start.
 
 ## How requests and responses work
 
@@ -114,7 +119,7 @@ No `SECRET_KEY` is needed any more: sign-in uses a random token stored in the da
 | GET | `/setting` | Yes | `setting.html` with three tabs: **General** (language, date format, week starts on; each dropdown saves by itself; Account email; log out), **Notifications** (two on/off slides, saved but they send nothing yet) and **Connected bank** (the connected accounts and **Manage accounts**). |
 | GET | `/accounts` | Yes | `accounts.html`: **Bank accounts**: the Cards & accounts panel, Connect bank with Plaid, and the total of checking + savings. |
 | GET | `/expenses` | Yes | `expenses.html`: the three boxes (Total spent, Total expenses, Top category), **Add Expense** (description, amount, **category (required)**, date; Cancel / Save expense), **Recent expenses** (description, category, date, source Manual/Automated, account, amount, Delete), the account filter and the Cards & accounts panel, Connect bank with Plaid / Refresh from bank. |
-| GET | `/investments` | Yes | `investments.html`: the top 5 ETFs and top 5 mutual funds. |
+| GET | `/investments` | Yes | `investments.html`: every investment account Plaid reports, with its holdings, a total, **Connect investment account** and **Refresh from Plaid** buttons. |
 
 Every signed-in page shares one menu: `templates/_nav.html`. Template and field names are the constants at the top of `pages.py`, so renaming a page or an input is a one-line change.
 
@@ -269,9 +274,10 @@ Needs `pip install plaid-python python-dotenv` and `PLAID_CLIENT_ID` / `PLAID_SE
 
 | Method | Path | Sign-in needed | What it does |
 |---|---|---|---|
-| POST | `/api/plaid/link-token` | Yes | Starts Plaid Link. Returns `{ link_token }`. |
-| POST | `/api/plaid/exchange-token` | Yes | Body `{ public_token, institution_name? }`. Saves the bank, adds its accounts (up to the limit of 5) and does a first sync. Returns `{ item_id, accounts, added_accounts, skipped_accounts, sync, sync_error? }`. Each account keeps the keys the React Bank page already reads (`account_id`, `name`, `mask`, `subtype`, `current_balance`...) and gains `id` (our id) and `status`: `added`, `exists`, `skipped_limit` (already tracking 5) or `skipped_type` (a loan/investment account is not tracked). |
-| POST | `/api/plaid/sync` | Yes | Fetches what is new for every connected bank. Returns `{ added, modified, removed, skipped, items, errors }`. Wire it to a **Refresh from bank** button. |
+| POST | `/api/plaid/link-token` | Yes | Starts Plaid Link. Returns `{ link_token }`. Optional body `{ "product": "investments" }` opens Link for brokerage/retirement logins; without it the normal bank flow is used and investments are requested as an optional extra (if Plaid rejects that, it falls back to a plain bank link). |
+| POST | `/api/plaid/exchange-token` | Yes | Body `{ public_token, institution_name?, product? }` (`product: "investments"` skips the transactions pull). Saves the bank, adds its accounts (up to the limit of 5) and does a first sync. Returns `{ item_id, accounts, added_accounts, skipped_accounts, sync, sync_error? }`. Each account keeps the keys the React Bank page already reads (`account_id`, `name`, `mask`, `subtype`, `current_balance`...) and gains `id` (our id) and `status`: `added`, `exists`, `skipped_limit` (already tracking 5) or `skipped_type` (a loan/investment account is not tracked as a card; investment accounts go to the Investments page instead). Also returns `investments: { accounts, holdings }` from a quiet first pull of investments. |
+| POST | `/api/plaid/sync` | Yes | Fetches what is new for every connected bank. Returns `{ added, modified, removed, skipped, items, errors }`. Wire it to a **Refresh from bank** button. Banks linked only for investments are skipped. |
+| POST | `/api/plaid/investments/refresh` | Yes | Pulls investment accounts and holdings for every connected bank. Returns `{ items, accounts, holdings, errors: [{ institution, code, message }], no_investments: [bank names] }`. A bank with no investments is listed in `no_investments`, not `errors`. |
 
 **The flow.** (1) The page asks `/link-token` and opens Plaid Link. (2) The person logs in to a bank (Sandbox: `user_good` / `pass_good`). (3) Link gives the page a `public_token`, which is posted to `/exchange-token`. (4) The backend swaps it for an access token, saves the accounts and fetches the transactions. (5) Later, `/sync` fetches only what is new, using a bookmark (cursor) kept per bank.
 
@@ -282,21 +288,44 @@ Needs `pip install plaid-python python-dotenv` and `PLAID_CLIENT_ID` / `PLAID_SE
 - The Sandbox bank has 9 accounts; 5 are trackable (checking, savings, CD, money market, credit card). If the person already tracks some, the extra ones are reported as `skipped_limit`.
 - A failed sync changes nothing (the bookmark is not moved), so the next try picks up exactly where it was.
 
-## Investments API (`investment_routes.py`, `market_data.py`)
+## Investments API (`investment_routes.py`, `investment_sync.py`)
+
+The page shows **only what Plaid pulls**: no ETF/fund lists, no market prices, nothing typed in. Pulling is done by `POST /api/plaid/investments/refresh` and once automatically when a bank is linked; the page reads what was saved.
 
 | Method | Path | Sign-in needed | What it does |
 |---|---|---|---|
-| GET | `/api/investments/top-funds` | Yes | `{ etfs, mutual_funds, ranked_by, list_reviewed, source, message, updated }`. `etfs` and `mutual_funds` each hold 5 funds: `{ rank, ticker, name, price, change_percent, quote_date, quote_date_display, source }`. `price` and `change_percent` are `null` when unknown (`change_percent` 0.41 means +0.41%). Show `message` under the table. |
+| GET | `/api/investments` | Yes | `{ investments, total_value, account_count, holding_count, by_subtype, last_updated, last_updated_display, has_linked_banks, plaid_available }`. |
+| GET | `/api/plaid/investments` | Yes | The same object (the React Investments page's URL). |
 
-**Which funds.** A fixed list in `market_data.py` (`TOP_FUNDS`): the 5 largest US-listed ETFs (VOO, IVV, SPY, VTI, QQQ) and the 5 largest mutual funds (VTSAX, VFIAX, FXAIX, VTIAX, VBTLX), ranked by assets under management. These rankings change slowly, so the list is reviewed by hand (`LIST_REVIEWED`), not fetched. To rank by something else, e.g. today's biggest gainers, replace that list.
+Each entry of `investments` (largest first, dollars): `{ id, name, official_name, type, subtype, group, symbol, mask, institution_name, value, holdings_value, updated_at, updated_display, holdings }`.
+- `type` is the label ("401(k)", "IRA", "Roth IRA", "Brokerage" ...); `group` is `Retirement` or `Investment`; `symbol` is `"···· 1234"` (the account's last digits) or `null`. `id`, `name`, `type`, `symbol`, `value` are the keys the React page already reads.
+- `value` is what the bank says the account is worth; if it gives none, the holdings are added up.
+- `holdings`: `{ name, ticker, type, quantity, price, value, cost_basis, gain }`. `gain` is `null` when the cost basis is unknown.
+- `by_subtype`: totals per account type, for a summary row.
 
-**Prices update daily.** The first time anyone opens the page each day, the backend looks up all 10 prices (in parallel, giving up after 8 seconds) and saves them in `fund_quotes`; everyone else that day reads the saved copy. There is no background job. `source` says what each price is: `live` (fetched today), `cached` (an earlier day), `snapshot` (built-in numbers) or `unavailable`; the top-level `source` is the overall state.
+**Linking.** Use `POST /api/plaid/link-token` with `{ "product": "investments" }`, then `/exchange-token` with the same `product`. In Sandbox use a bank that has investments (Plaid's `user_good` / `pass_good` with an investment-capable institution; the Sandbox "Plaid 401k / IRA / Roth / Brokerage" test accounts). The normal bank link asks for investments as an optional extra, so a bank that has them shares them too.
 
-**When the price lookup fails** (offline, blocked, service changed) the page still works: it shows the last saved prices, or the built-in snapshot, and `message` says which. A failed lookup is not retried for 30 minutes.
+**Refresh rules.** Each refresh *replaces* what was saved for that bank, so closed accounts disappear. A bank that has no investments is normal (`no_investments`). A real Plaid problem (login expired, product not ready, consent missing) is returned as `errors[].message` in plain words; the technical detail goes only to the developer log, and the previously saved data is kept. Removing the last tracked card of a bank keeps the bank link while investment accounts still use it.
 
-**The price service** is Yahoo Finance's public chart endpoint: no API key, covers ETFs and mutual funds, but it is **unofficial** and meant for personal/school use. It can change or block requests at any time. Replace `fetch_quote()` in `market_data.py` to use another source; it only has to return `{ price, change_percent, quote_date }`.
+**Not done:** only accounts and holdings are shown; Plaid's investment *transactions* (buys/sells) are not pulled.
 
-**The built-in snapshot** has prices for the five mutual funds (read on 2026-11-28). The ETFs have none, so they show "-" until a live lookup succeeds.
+## Developer logs (`dev_logging.py`, `view_logs.py`)
+
+Three files in the `logs/` folder next to `app.py`, **for the team only**: nothing in the website or API shows them, and people using the app only ever see a generic message.
+
+| File | What goes in |
+|---|---|
+| `logs/auth.log` | register (ok/failed), login (ok/failed with reason `unknown_email` or `wrong_password`), logout, `unauthorized` (signed-out request), `session_rejected` (stale cookie), password change/failed, account deleted. |
+| `logs/database.log` | database errors (with file:line of our code that ran the query), constraint violations (warning), slow queries (over 0.5 s), `db_ready`, columns added to an old database. |
+| `logs/api.log` | every `/api/...` request (method, status, ms, request id), every call to Plaid (`plaid_call`, `plaid_error` with Plaid's error code/type/request id), investment refresh results, and unexpected crashes with the full traceback. |
+
+Read them: `python view_logs.py` (last 40 lines of each), `python view_logs.py api --level ERROR --lines 100`, `python view_logs.py auth --find login_failed`, `python view_logs.py api --request a1b2c3d4`.
+
+**Finding a user's error.** A crash shows the person `Something went wrong. Please try again. (Reference: a1b2c3d4)`; search that id in `api.log`.
+
+**Never written:** passwords, session cookies, Plaid tokens and keys, the profile photo, request bodies or query strings. Emails are masked (`a***@example.com`). Values are one line and cut at 300 characters.
+
+**Settings (environment variables):** `LOG_DIR` (another folder), `LOG_LEVEL` (default `INFO`; `DEBUG` also logs the health check), `LOG_TO_CONSOLE=1` (also print to the terminal). Files rotate at 1 MB, keeping 5 old copies each. If the folder cannot be created the app still runs, without logs. **Keep `logs/` out of git** (it is in `.gitignore`); the logs are readable by anyone who can open the project folder, so they are not for sharing outside the team.
 
 ## Utility
 
@@ -318,7 +347,8 @@ Needs `pip install plaid-python python-dotenv` and `PLAID_CLIENT_ID` / `PLAID_SE
 | Change | Details |
 |---|---|
 | New table `tracked_accounts` | `tracked_account_id`, `user_id`, `name`, `kind` (`credit_card`/`checking`/`savings`), `last4`, `balance_cents` (NULL = not entered), `source` (`manual`/`plaid`), `item_id` + `plaid_account_id` (Plaid accounts only), `created_at`. A trigger stops a user from having more than 5. |
-| New table `fund_quotes` | `ticker`, `price_cents`, `change_percent`, `quote_date`, `refreshed_at`: the saved daily prices for the Investments page. |
+| New tables `investment_accounts`, `investment_holdings` | What Plaid reports for the Investments page: accounts (`subtype`, `mask`, `balance_cents`, ...) and their holdings (`security_name`, `ticker`, `quantity`, `price`, `value_cents`, `cost_basis_cents`). Replaced on every refresh. |
+| Removed `fund_quotes` | The daily fund prices are gone. An older database may still contain the empty/unused table; it can be dropped by hand. The older `investments` table is also no longer used. |
 | `expenses` gains | `title`, `tracked_account_id` (which card; NULL = cash; deleted together with the account), `plaid_transaction_id` (unique; stops duplicates). |
 | `plaid_items` gains | `sync_cursor`: Plaid's "what is new since last time" bookmark. |
 | `users` gains | `photo`: the profile picture as a data URL (NULL = show the initial). |
@@ -357,7 +387,7 @@ The Dashboard, Expenses, Bank accounts and Settings pages kept their data in `lo
 | Settings | `GET /api/settings`, `PUT /api/settings` |
 | Profile + picture | `GET /api/profile`, `PUT /api/profile` (`{ profile }`) |
 | Connect to Plaid | `POST /api/plaid/link-token`, `POST /api/plaid/exchange-token` |
-| Investments | `GET /api/plaid/investments` (own holdings), `GET /api/investments/top-funds` (top funds) |
+| Investments | `GET /api/plaid/investments` (accounts + holdings pulled from Plaid), `POST /api/plaid/investments/refresh` |
 
 **Not changed:** dates in the React pages still show with the browser's own format (the date-format setting is applied in the backend's `date_display` and the HTML pages); the Settings notification note still says "save automatically on this device" (it is now saved to the account); there is no screen in React for typing in a card by hand (the HTML pages and the API have it).
 
@@ -367,8 +397,8 @@ The Dashboard, Expenses, Bank accounts and Settings pages kept their data in `lo
 - **No card numbers are stored**, by design (see Cards & accounts).
 - **Only US dollars.** Transactions in other currencies are skipped.
 - **Removing the last account of a bank** deletes the saved link to it in our database; it is not removed on Plaid's side (fine in Sandbox; call Plaid's item remove before production).
-- **The price service is unofficial** and **the ETF snapshot has no prices** (see Investments).
-- The first Investments page view of a day can take a few seconds (up to 8) while prices are fetched.
+- **Investments need Plaid**: with no keys the page has nothing to show. It has only been tested against a fake Plaid; try it once in the Sandbox with your keys.
+- The Investments page's Plaid Link loads Plaid's script from the internet.
 
 ## What changed from the previous single-file `app.py`
 
@@ -385,7 +415,7 @@ The Dashboard, Expenses, Bank accounts and Settings pages kept their data in `lo
 pip install pytest
 python -m pytest
 ```
-Each test uses a temporary database, so the real `cache_money.db` is never touched, and **no test uses the network**: the price service and Plaid are replaced by fakes (the Plaid fake answers with the real Plaid library's own response classes). They cover sign up and login (JSON and forms), wrong passwords, remember me, expired sessions, every profile field and its rules, changing the email, password change and delete account, settings, date formats, budgets, the HTML pages, creating a new database, and upgrading an older one. For the Dashboard update: the budget template/save/cancel rules, left to spend, per-category bars, only-this-month spending, the 5 newest transactions, the 6-month chart, asset totals, the required category and top-category ties, the notification switches, the profile photo rules, serving the built React site, and upgrading an old database. Earlier: adding/limiting/removing cards, every expense rule and filter, cash expenses, linking a bank, the 5-account limit, syncing (added, changed, removed, duplicates, refunds, transfers, card payments, failures), and the Investments prices (daily refresh, failure and fallback). `pytest` skips the Plaid tests if `plaid-python` is not installed.
+Each test uses a temporary database, so the real `cache_money.db` is never touched, and **no test uses the network**: the price service and Plaid are replaced by fakes (the Plaid fake answers with the real Plaid library's own response classes). They cover sign up and login (JSON and forms), wrong passwords, remember me, expired sessions, every profile field and its rules, changing the email, password change and delete account, settings, date formats, budgets, the HTML pages, creating a new database, and upgrading an older one. For the Dashboard update: the budget template/save/cancel rules, left to spend, per-category bars, only-this-month spending, the 5 newest transactions, the 6-month chart, asset totals, the required category and top-category ties, the notification switches, the profile photo rules, serving the built React site, and upgrading an old database. Earlier: adding/limiting/removing cards, every expense rule and filter, cash expenses, linking a bank, the 5-account limit, syncing (added, changed, removed, duplicates, refunds, transfers, card payments, failures), the Plaid investments (401(k), IRA, Roth, brokerage accounts, holdings, refresh, errors, privacy), and the developer logs (files created, masked emails, no secrets, database errors, crash references, no URL serves the logs). `pytest` skips the Plaid tests if `plaid-python` is not installed.
 
 ## Adding a new endpoint (recipe)
 

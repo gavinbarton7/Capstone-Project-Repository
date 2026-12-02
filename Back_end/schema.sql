@@ -239,14 +239,39 @@ CREATE INDEX IF NOT EXISTS idx_expenses_user_date ON expenses(user_id, expense_d
 CREATE INDEX IF NOT EXISTS idx_expenses_category  ON expenses(category_id);
 
 -- ---------------------------------------------------------------------------
--- fund_quotes  (Investments page: cached daily prices of the "top funds" list)
--- The list of which funds are shown lives in market_data.py. This table only
--- remembers the latest price fetched for each ticker so it is looked up once a day.
+-- investment_accounts + investment_holdings  (Investments page, filled from Plaid)
+-- What Plaid's investments product reports for a linked bank/brokerage: the accounts
+-- (brokerage, 401(k), IRA, Roth, ...) and what each one holds. The page only shows
+-- this; it is replaced every time it is refreshed from Plaid (investment_sync.py).
+-- (The older `investments` table above is not used by the Investments page.)
 -- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS fund_quotes (
-    ticker         TEXT    PRIMARY KEY,
-    price_cents    INTEGER NOT NULL CHECK (price_cents > 0),
-    change_percent REAL,                         -- change since the previous close; NULL if unknown
-    quote_date     TEXT,                         -- 'YYYY-MM-DD' the price is for
-    refreshed_at   TEXT    NOT NULL DEFAULT (datetime('now'))
+CREATE TABLE IF NOT EXISTS investment_accounts (
+    investment_account_id INTEGER PRIMARY KEY,
+    user_id          INTEGER NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    item_id          INTEGER NOT NULL REFERENCES plaid_items(item_id) ON DELETE CASCADE,
+    plaid_account_id TEXT    NOT NULL UNIQUE,
+    name             TEXT    NOT NULL,
+    official_name    TEXT,
+    subtype          TEXT    NOT NULL DEFAULT '',   -- Plaid's: 'brokerage', '401k', 'ira', 'roth', ...
+    mask             TEXT,                          -- last digits Plaid shows, or NULL
+    balance_cents    INTEGER,                       -- current value of the account; NULL = bank did not say
+    currency         TEXT    NOT NULL DEFAULT 'USD',
+    updated_at       TEXT    NOT NULL DEFAULT (datetime('now'))
 ) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_investment_accounts_user ON investment_accounts(user_id);
+CREATE INDEX IF NOT EXISTS idx_investment_accounts_item ON investment_accounts(item_id);
+
+CREATE TABLE IF NOT EXISTS investment_holdings (
+    holding_id            INTEGER PRIMARY KEY,
+    investment_account_id INTEGER NOT NULL REFERENCES investment_accounts(investment_account_id) ON DELETE CASCADE,
+    security_name         TEXT    NOT NULL,
+    ticker                TEXT,                     -- NULL for things without one (cash, some funds)
+    security_type         TEXT    NOT NULL DEFAULT 'other',   -- 'equity', 'etf', 'mutual fund', 'fixed income', 'cash', ...
+    quantity              REAL,                     -- shares / units (can be fractional)
+    price                 REAL,                     -- dollars per unit (may have fractions of a cent)
+    value_cents           INTEGER,
+    cost_basis_cents      INTEGER                   -- what was paid in total; NULL = not known
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_investment_holdings_account ON investment_holdings(investment_account_id);

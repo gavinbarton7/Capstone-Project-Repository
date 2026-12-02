@@ -11,11 +11,12 @@ HOW THE BACKEND IS SPLIT (one job per file)
     dashboard_routes.py the Dashboard numbers + the monthly budget plan (/api/dashboard, /api/budget)
     accounts_routes.py  the cards & accounts a person tracks (max 5), Expenses + Profile pages
     expense_routes.py   expenses: from the bank (Plaid) and added by hand (cash)
-    investment_routes.py  top 5 ETFs + top 5 mutual funds (prices come from market_data.py)
-    market_data.py      which funds count as top, and the once-a-day price lookup
+    investment_routes.py  Investments page: the accounts + holdings Plaid reports (see investment_sync.py)
     plaid_routes.py     bank connection through Plaid (optional: needs plaid-python + keys)
     plaid_sync.py       saves what Plaid returns: accounts and transactions
+    investment_sync.py  saves + shapes Plaid's investment accounts and holdings
     pages.py            the plain HTML pages in /templates (optional)
+    dev_logging.py      the developer logs: logs/auth.log, database.log, api.log (view_logs.py reads them)
     spa.py              serves the BUILT React site from this server (optional)
     schema.sql          the database tables
 
@@ -43,6 +44,8 @@ SETTINGS (environment variables, all optional)
 
 import os
 import sys
+import time
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,13 +54,15 @@ HERE = Path(__file__).resolve().parent
 # (python app.py, python backend/app.py, flask run, or tests)
 sys.path.insert(0, str(HERE))
 
-from flask import Flask, jsonify  
+from flask import Flask, g, jsonify, request
+from werkzeug.exceptions import HTTPException
 
 from accounts_routes import accounts_bp  # noqa: E402
 from auth import auth_bp  # noqa: E402
 from budget_routes import budgets_bp  # noqa: E402
 from dashboard_routes import dashboard_bp  # noqa: E402
 from db_connection import database_path, init_db  # noqa: E402
+from dev_logging import log_directory, log_event, setup_logging  # noqa: E402
 from expense_routes import expenses_bp  # noqa: E402
 from investment_routes import holdings_bp, investments_bp  # noqa: E402
 from profile_routes import profile_bp  # noqa: E402
@@ -84,6 +89,7 @@ def create_app():
     app.config["TEMPLATES_AUTO_RELOAD"] = True
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 0
 
+    setup_logging()   # the developer logs (logs/auth.log, database.log, api.log), see dev_logging.py
     init_db()   # creates the database file / missing tables / missing columns
 
     # ---- the JSON API (always on) ----
@@ -93,8 +99,8 @@ def create_app():
     app.register_blueprint(budgets_bp)    # /api/budgets...
     app.register_blueprint(accounts_bp)   # /api/accounts...
     app.register_blueprint(expenses_bp)   # /api/expenses...
-    app.register_blueprint(investments_bp)  # /api/investments/top-funds
-    app.register_blueprint(holdings_bp)     # /api/plaid/investments (own holdings)
+    app.register_blueprint(investments_bp)  # /api/investments
+    app.register_blueprint(holdings_bp)     # /api/plaid/investments (same data, for React)
     app.register_blueprint(dashboard_bp)    # /api/dashboard, /api/budget
 
     # ---- Plaid (only if its file and packages are there) ----
@@ -128,18 +134,41 @@ def create_app():
         register_frontend(app, frontend_dist)
         app.config["FRONTEND_DIST"] = str(frontend_dist)
 
-    # Errors are always JSON so the frontend can read the message
-    @app.errorhandler(404)
-    def not_found(_error):
-        return jsonify(error="Not found."), 404
+    # ---- developer logging of every API request (logs/api.log) ----
+    # Only the method, path, status, time and who (never the body or the ?query part)
+    @app.before_request
+    def start_request_timer():
+        g.request_id = uuid.uuid4().hex[:8]       # short id so one request can be found in the logs
+        g.started = time.monotonic()
 
-    @app.errorhandler(405)
-    def method_not_allowed(_error):
-        return jsonify(error="Method not allowed."), 405
+    @app.after_request
+    def log_api_request(response):
+        response.headers["X-Request-ID"] = getattr(g, "request_id", "-")
+        if request.path.startswith("/api/") or response.status_code >= 500:
+            status = response.status_code
+            level = "ERROR" if status >= 500 else "WARNING" if status >= 400 else "INFO"
+            if request.path == "/api/health" and status < 400:
+                level = "DEBUG"                   # health checks would only be noise
+            log_event("api", "request", level=level, method=request.method, status=status,
+                      ms=round((time.monotonic() - getattr(g, "started", time.monotonic())) * 1000))
+        return response
 
-    @app.errorhandler(500)
-    def server_error(_error):
-        return jsonify(error="Something went wrong. Please try again."), 500
+    # ---- errors are always JSON so the frontend can read the message ----
+    # People only ever see these short messages. The details (traceback, SQL error,
+    # Plaid error) go to the developer logs only.
+    messages = {400: "Bad request.", 404: "Not found.", 405: "Method not allowed.",
+                413: "That is too large.", 415: "Unsupported content type."}
+
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        return jsonify(error=messages.get(error.code, "Request failed.")), error.code
+
+    @app.errorhandler(Exception)
+    def server_error(error):
+        log_event("api", "unhandled_exception", level="ERROR", error=error, method=request.method)
+        reference = getattr(g, "request_id", "-")
+        return jsonify(error=f"Something went wrong. Please try again. (Reference: {reference})",
+                       request_id=reference), 500
 
     return app
 
@@ -150,6 +179,7 @@ if __name__ == "__main__":
     # With the auto-restart on, Flask runs this file twice; only print the summary once
     if os.environ.get("WERKZEUG_RUN_MAIN") != "true":
         print(f"Database:   {database_path()}")
+        print(f"Dev logs:   {log_directory()}   (auth.log, database.log, api.log; python view_logs.py)")
         print(f"API:        http://127.0.0.1:{port}/api/health")
         if app.config["FRONTEND_DIST"]:
             print(f"React site: http://127.0.0.1:{port}/   (built site from {app.config['FRONTEND_DIST']})")

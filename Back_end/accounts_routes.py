@@ -230,6 +230,9 @@ def delete_account(account_id):
             still_used = conn.execute(
                 "SELECT 1 FROM tracked_accounts WHERE item_id = ?", (current["item_id"],)
             ).fetchone()
-            if still_used is None:
+            investments_use_it = conn.execute(
+                "SELECT 1 FROM investment_accounts WHERE item_id = ?", (current["item_id"],)
+            ).fetchone()
+            if still_used is None and investments_use_it is None:
                 conn.execute("DELETE FROM plaid_items WHERE item_id = ?", (current["item_id"],))
     return jsonify(ok=True, removed_expenses=removed)

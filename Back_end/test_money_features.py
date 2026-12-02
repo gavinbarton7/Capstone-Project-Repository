@@ -18,7 +18,6 @@ HERE = Path(__file__).resolve().parent
 BACKEND_DIR = HERE if (HERE / "app.py").exists() else HERE.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
-import market_data  # noqa: E402
 from app import create_app  # noqa: E402
 from db_connection import get_connection  # noqa: E402
 
@@ -27,18 +26,10 @@ SAM = {**ALEX, "first_name": "Sam", "email": "sam@example.com"}
 TODAY = date.today().isoformat()
 
 
-@pytest.fixture(autouse=True)
-def no_network(monkeypatch):
-    """Safety net: the price lookup is 'offline' unless a test provides its own."""
-    monkeypatch.setattr(market_data, "fetch_quotes", lambda tickers: {})
-    market_data.reset_failure_timer()
-    yield
-    market_data.reset_failure_timer()
-
-
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setenv("CACHE_MONEY_DB", str(tmp_path / "test.db"))
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
     return create_app()
 
 
@@ -83,7 +74,7 @@ def sql(query, params=()):
     [
         ("get", "/api/accounts"), ("post", "/api/accounts"), ("put", "/api/accounts/1"), ("delete", "/api/accounts/1"),
         ("get", "/api/expenses"), ("post", "/api/expenses"), ("delete", "/api/expenses/1"),
-        ("get", "/api/investments/top-funds"),
+        ("get", "/api/investments"), ("get", "/api/plaid/investments"), ("post", "/api/plaid/investments/refresh"),
         ("post", "/api/plaid/link-token"), ("post", "/api/plaid/exchange-token"), ("post", "/api/plaid/sync"),
     ],
 )
@@ -308,91 +299,6 @@ def test_expenses_belong_to_one_person(app, client):
 
 
 # =============================================================================
-# Investments: top funds
-# =============================================================================
-def all_quotes(price=100.0, change=1.0, day="2026-11-27"):
-    return lambda tickers: {t: {"price": price, "change_percent": change, "quote_date": day} for t in tickers}
-
-
-def test_top_funds_shape_and_snapshot_when_offline(client):
-    body = client.get("/api/investments/top-funds").get_json()
-    assert [f["ticker"] for f in body["etfs"]] == ["VOO", "IVV", "SPY", "VTI", "QQQ"]
-    assert [f["ticker"] for f in body["mutual_funds"]] == ["VTSAX", "VFIAX", "FXAIX", "VTIAX", "VBTLX"]
-    assert [f["rank"] for f in body["etfs"]] == [1, 2, 3, 4, 5]
-    assert body["source"] == "snapshot" and "snapshot" in body["message"]
-    assert body["mutual_funds"][1]["price"] == 709.96 and body["mutual_funds"][1]["source"] == "snapshot"
-    assert body["etfs"][0]["price"] is None and body["etfs"][0]["source"] == "unavailable"
-    assert body["ranked_by"] and body["list_reviewed"]
-
-
-def test_prices_are_fetched_once_a_day_and_saved(client, monkeypatch):
-    calls = []
-    def fetcher(tickers):
-        calls.append(list(tickers))
-        return all_quotes(123.45, -0.5)(tickers)
-    monkeypatch.setattr(market_data, "fetch_quotes", fetcher)
-
-    first = client.get("/api/investments/top-funds").get_json()
-    assert first["source"] == "live" and first["updated"] and len(calls) == 1 and len(calls[0]) == 10
-    assert first["etfs"][0]["price"] == 123.45 and first["etfs"][0]["change_percent"] == -0.5
-    assert first["etfs"][0]["quote_date"] == "2026-11-27" and first["etfs"][0]["quote_date_display"] == "11/27/2026"
-
-    client.get("/api/investments/top-funds")
-    assert len(calls) == 1                                  # second view the same day: no new lookup
-    assert sql("SELECT COUNT(*) FROM fund_quotes")[0][0] == 10
-
-
-def test_a_new_day_looks_prices_up_again(app, monkeypatch):
-    calls = []
-    def fetcher(tickers):
-        calls.append(len(tickers)); return all_quotes()(tickers)
-    conn = get_connection()
-    market_data.get_top_funds(conn, today="2026-11-27", fetcher=fetcher); conn.commit()
-    market_data.get_top_funds(conn, today="2026-11-27", fetcher=fetcher)
-    assert calls == [10]
-    result = market_data.get_top_funds(conn, today="2026-11-28", fetcher=fetcher)
-    assert calls == [10, 10] and result["source"] == "live"
-    conn.close()
-
-
-def test_a_failed_lookup_keeps_showing_the_last_prices_and_backs_off(app):
-    conn = get_connection()
-    market_data.get_top_funds(conn, today="2026-11-27", fetcher=all_quotes(50.0)); conn.commit()
-    calls = []
-    def failing(tickers):
-        calls.append(1); return {}
-    later = market_data.get_top_funds(conn, today="2026-11-28", fetcher=failing)
-    assert later["source"] == "cached" and later["etfs"][0]["price"] == 50.0 and "2026-11-27" in later["message"]
-    market_data.get_top_funds(conn, today="2026-11-28", fetcher=failing)
-    assert len(calls) == 1                                  # not retried right away
-    market_data.reset_failure_timer()
-    market_data.get_top_funds(conn, today="2026-11-28", fetcher=failing)
-    assert len(calls) == 2
-    conn.close()
-
-
-def test_partial_success_is_reported_as_mixed(app):
-    conn = get_connection()
-    some = lambda tickers: {t: {"price": 10.0, "change_percent": None, "quote_date": None} for t in tickers if t in ("VOO", "VTSAX")}
-    result = market_data.get_top_funds(conn, fetcher=some)
-    assert result["source"] == "mixed"
-    assert result["etfs"][0]["source"] == "live" and result["etfs"][0]["change_percent"] is None
-    assert result["mutual_funds"][1]["source"] == "snapshot"
-    conn.close()
-
-
-def test_yahoo_response_parsing():
-    sample = {"chart": {"result": [{"meta": {"gmtoffset": -18000},
-              "timestamp": [1795000000, 1795086400, 1795172800, 1795432000, 1795518400],
-              "indicators": {"quote": [{"close": [684.0, None, 686.5, 688.12, 690.89]}]}}], "error": None}}
-    assert market_data.parse_yahoo_chart(sample) == {"price": 690.89, "change_percent": 0.4, "quote_date": "2026-11-24"}
-    only_meta = {"chart": {"result": [{"meta": {"regularMarketPrice": 9.29, "chartPreviousClose": 9.32}, "indicators": {"quote": [{}]}}]}}
-    assert market_data.parse_yahoo_chart(only_meta)["change_percent"] == -0.32
-    for junk in (None, "x", {}, {"chart": {"result": None}}, {"chart": {"result": [{"meta": {}, "indicators": {"quote": [{"close": [None]}]}}]}}):
-        assert market_data.parse_yahoo_chart(junk) is None
-
-
-# =============================================================================
 # Plaid (fake client built on the real Plaid response classes)
 # =============================================================================
 plaid = pytest.importorskip("plaid", reason="plaid-python is not installed")
@@ -442,6 +348,7 @@ class FakePlaid:
         self.accounts, self.pages, self.sync_requests, self.link_requests = accounts, list(pages), [], []
         self.fail_sync = False
         self.fail_exchange = False
+        self.holdings = None             # a dict like Plaid's answer, or an Exception to raise
         self.sdk = plaid.ApiClient(plaid.Configuration())
 
     def link_token_create(self, request):
@@ -461,6 +368,15 @@ class FakePlaid:
 
     def institutions_get_by_id(self, request):
         return SimpleNamespace(to_dict=lambda: {"institution": {"name": "First Platypus Bank"}})
+
+    def investments_holdings_get(self, request):
+        if isinstance(self.holdings, Exception):
+            raise self.holdings
+        if self.holdings is None:
+            raise plaid.ApiException(status=400, reason="Bad Request", http_resp=SimpleNamespace(
+                status=400, reason="Bad Request", data=json.dumps({"error_code": "PRODUCTS_NOT_SUPPORTED",
+                "error_type": "ITEM_ERROR", "error_message": "no investments"}), getheaders=lambda: {}))
+        return SimpleNamespace(to_dict=lambda: self.holdings)
 
     def transactions_sync(self, request):
         self.sync_requests.append(request.to_dict())
@@ -715,7 +631,7 @@ def test_an_older_database_gets_the_new_columns_and_keeps_its_data(tmp_path, mon
     assert "sync_cursor" in {r[1] for r in conn.execute("PRAGMA table_info(plaid_items)")}
     assert conn.execute("SELECT description, title FROM expenses").fetchone() == ("Gas", None)
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
-    assert {"tracked_accounts", "fund_quotes", "idx_expenses_plaid_tx", "trg_tracked_accounts_max_five"} <= names
+    assert {"tracked_accounts", "investment_accounts", "investment_holdings", "idx_expenses_plaid_tx", "trg_tracked_accounts_max_five"} <= names
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     conn.close()
 
@@ -750,7 +666,7 @@ def test_profile_page_also_has_the_cards_section(client):
 
 @pages
 def test_investments_page_loads_its_data_from_the_api(client):
-    assert "/api/investments/top-funds" in client.get("/investments").data.decode()
+    assert "/api/investments" in client.get("/investments").data.decode()
 
 
 @pages

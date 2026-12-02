@@ -45,6 +45,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from auth import SESSION_COOKIE, end_session, hash_token, json_body, login_required
 from db_connection import db
+from dev_logging import log_event
 from settings_routes import format_date, get_settings
 from validation import (
     MIN_PASSWORD_LENGTH,
@@ -184,6 +185,7 @@ def change_password():
             "SELECT password_hash FROM users WHERE user_id = ?", (g.user["user_id"],)
         ).fetchone()
         if not check_password_hash(row["password_hash"], current):
+            log_event("auth", "password_change_failed", level="WARNING", reason="wrong_current_password")
             return jsonify(error="Current password is incorrect."), 403
 
         conn.execute(
@@ -195,6 +197,7 @@ def change_password():
             "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
             (g.user["user_id"], hash_token(request.cookies.get(SESSION_COOKIE, ""))),
         )
+    log_event("auth", "password_changed")
     return jsonify(ok=True)
 
 
@@ -208,7 +211,9 @@ def delete_account():
             "SELECT password_hash FROM users WHERE user_id = ?", (g.user["user_id"],)
         ).fetchone()
         if not check_password_hash(row["password_hash"], password):
+            log_event("auth", "account_delete_failed", level="WARNING", reason="wrong_password")
             return jsonify(error="Password is incorrect."), 403
         # Cascades: sessions, settings, budgets, expenses, bank items... all go too
         conn.execute("DELETE FROM users WHERE user_id = ?", (g.user["user_id"],))
+    log_event("auth", "account_deleted", deleted_user_id=g.user["user_id"])
     return end_session(jsonify(ok=True))

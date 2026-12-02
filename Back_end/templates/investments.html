@@ -4,61 +4,158 @@
 <body>
   {% include "_nav.html" %}
   <h1>Investments</h1>
-  <p>The largest funds in the market, by assets under management. General market information, not advice.</p>
+  <p>Your brokerage, 401(k), IRA and other investment accounts, exactly as your bank or broker reports them through Plaid.</p>
+
+  <p>
+    <button type="button" id="connect-btn" hidden>Connect investment account</button>
+    <button type="button" id="refresh-btn" hidden>Refresh from Plaid</button>
+  </p>
+  <p id="message"></p>
   <p id="status">Loading...</p>
 
-  <h2>Top 5 ETFs</h2>
-  <table border="1" cellpadding="4">
-    <thead><tr><th>#</th><th>Ticker</th><th>Name</th><th>Price</th><th>Change</th><th>As of</th></tr></thead>
-    <tbody id="etfs"></tbody>
-  </table>
-
-  <h2>Top 5 mutual funds</h2>
-  <table border="1" cellpadding="4">
-    <thead><tr><th>#</th><th>Ticker</th><th>Name</th><th>Price</th><th>Change</th><th>As of</th></tr></thead>
-    <tbody id="mutual-funds"></tbody>
-  </table>
+  <h2 id="total" hidden></h2>
+  <ul id="by-type"></ul>
+  <div id="accounts"></div>
   <p id="footnote"></p>
 
   <script>
-    // Data comes from GET /api/investments/top-funds (investment_routes.py).
-    // Prices are looked up once a day; if that fails the page says what it is showing.
-    function cell(text) {
-      const td = document.createElement("td");
+    // Data comes from GET /api/investments (investment_routes.py). Nothing is typed in:
+    // everything shown was pulled from Plaid. "Refresh" calls POST /api/plaid/investments/refresh.
+    const money = (n) => n === null || n === undefined ? "-"
+      : "$" + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const message = document.getElementById("message");
+    const connectBtn = document.getElementById("connect-btn");
+    const refreshBtn = document.getElementById("refresh-btn");
+
+    function cell(text, tag) {
+      const td = document.createElement(tag || "td");
       td.textContent = text;
       return td;
     }
 
-    function fill(tbodyId, funds) {
-      const tbody = document.getElementById(tbodyId);
-      tbody.replaceChildren();
-      funds.forEach(fund => {
+    function renderAccount(account) {
+      const box = document.createElement("section");
+      const title = document.createElement("h3");
+      title.textContent = account.name + (account.symbol ? " " + account.symbol : "") + " - " + money(account.value);
+      const sub = document.createElement("p");
+      sub.textContent = account.type + " (" + account.group + ") at " + account.institution_name +
+        " - updated " + account.updated_display;
+      box.append(title, sub);
+
+      if (!account.holdings.length) {
+        const none = document.createElement("p");
+        none.textContent = "Plaid reported no holdings for this account.";
+        box.append(none);
+        return box;
+      }
+      const table = document.createElement("table");
+      table.border = 1; table.cellPadding = 4;
+      const head = document.createElement("tr");
+      ["Holding", "Ticker", "Type", "Quantity", "Price", "Value", "Gain / loss"].forEach(h => head.append(cell(h, "th")));
+      table.append(head);
+      account.holdings.forEach(h => {
         const tr = document.createElement("tr");
-        const price = fund.price === null ? "-" : "$" + fund.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        let change = "-";
-        if (fund.change_percent !== null) {
-          change = (fund.change_percent > 0 ? "+" : "") + fund.change_percent.toFixed(2) + "%";
-        }
-        const changeCell = cell(change);
-        if (fund.change_percent > 0) changeCell.style.color = "#1b7a2b";
-        if (fund.change_percent < 0) changeCell.style.color = "#b00020";
-        tr.append(cell(fund.rank), cell(fund.ticker), cell(fund.name), cell(price), changeCell,
-                  cell(fund.quote_date_display || (fund.source === "snapshot" ? "snapshot" : "-")));
-        tbody.append(tr);
+        const gain = cell(h.gain === null ? "-" : (h.gain > 0 ? "+" : "") + money(h.gain));
+        if (h.gain > 0) gain.style.color = "#1b7a2b";
+        if (h.gain < 0) gain.style.color = "#b00020";
+        tr.append(cell(h.name), cell(h.ticker || "-"), cell(h.type),
+                  cell(h.quantity === null ? "-" : h.quantity), cell(money(h.price)), cell(money(h.value)), gain);
+        table.append(tr);
+      });
+      box.append(table);
+      return box;
+    }
+
+    async function load() {
+      const status = document.getElementById("status");
+      const res = await fetch("/api/investments");
+      if (!res.ok) { status.textContent = "Could not load your investments."; return; }
+      const data = await res.json();
+
+      connectBtn.hidden = !data.plaid_available;
+      refreshBtn.hidden = !data.has_linked_banks;
+
+      const total = document.getElementById("total");
+      const byType = document.getElementById("by-type");
+      const accounts = document.getElementById("accounts");
+      byType.replaceChildren(); accounts.replaceChildren();
+
+      if (!data.investments.length) {
+        total.hidden = true;
+        status.textContent = data.has_linked_banks
+          ? "No investment accounts found yet. Press Refresh, or connect your brokerage or retirement account."
+          : data.plaid_available
+            ? "No investment accounts yet. Connect one with Plaid to see it here."
+            : "Plaid is not set up on this server, so there is nothing to show yet.";
+        document.getElementById("footnote").textContent = "";
+        return;
+      }
+      status.textContent = data.account_count + " account(s), " + data.holding_count + " holding(s).";
+      total.hidden = false;
+      total.textContent = "Total: " + money(data.total_value);
+      data.by_subtype.forEach(g => {
+        const li = document.createElement("li");
+        li.textContent = g.label + " (" + g.count + "): " + money(g.total);
+        byType.append(li);
+      });
+      data.investments.forEach(a => accounts.append(renderAccount(a)));
+      document.getElementById("footnote").textContent = "Last updated " + data.last_updated_display + ".";
+    }
+
+    refreshBtn.addEventListener("click", async () => {
+      message.textContent = "Updating...";
+      const res = await fetch("/api/plaid/investments/refresh", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { message.textContent = data.error || "Could not update."; return; }
+      const problems = (data.errors || []).map(e => e.institution + ": " + e.message);
+      message.textContent = problems.length ? problems.join(" ")
+        : "Updated: " + data.accounts + " account(s), " + data.holdings + " holding(s).";
+      load();
+    });
+
+    function loadPlaidScript() {
+      return new Promise((resolve, reject) => {
+        if (window.Plaid) return resolve();
+        const script = document.createElement("script");
+        script.src = "https://cdn.plaid.com/link/v2/stable/link-initialize.js";
+        script.onload = resolve;
+        script.onerror = () => reject(new Error("Could not load Plaid."));
+        document.head.append(script);
       });
     }
 
-    (async function () {
-      const status = document.getElementById("status");
-      const res = await fetch("/api/investments/top-funds");
-      if (!res.ok) { status.textContent = "Could not load the funds."; return; }
-      const data = await res.json();
-      fill("etfs", data.etfs);
-      fill("mutual-funds", data.mutual_funds);
-      status.textContent = data.message;
-      document.getElementById("footnote").textContent =
-        "Ranked by " + data.ranked_by + ". List last reviewed " + data.list_reviewed + ".";
-    })();
+    connectBtn.addEventListener("click", async () => {
+      message.textContent = "";
+      try {
+        await loadPlaidScript();
+        const tokenRes = await fetch("/api/plaid/link-token", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ product: "investments" }),
+        });
+        const tokenData = await tokenRes.json();
+        if (!tokenRes.ok) throw new Error(tokenData.error || "Could not start Plaid.");
+        Plaid.create({
+          token: tokenData.link_token,
+          onSuccess: async (publicToken, metadata) => {
+            const res = await fetch("/api/plaid/exchange-token", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                public_token: publicToken, product: "investments",
+                institution_name: metadata && metadata.institution ? metadata.institution.name : undefined,
+              }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) { message.textContent = data.error || "Could not connect."; return; }
+            message.textContent = "Connected.";
+            load();
+          },
+        }).open();
+      } catch (error) {
+        message.textContent = error.message;
+      }
+    });
+
+    load();
   </script>
 </body>
 </html>
