@@ -27,7 +27,7 @@ from auth import (
     start_session,
 )
 from settings_routes import current_settings, format_date, settings_options_for_templates
-from validation import pick
+from validation import EXPENSE_CATEGORIES, pick
 
 pages_bp = Blueprint("pages", __name__)
 
@@ -39,7 +39,9 @@ DASHBOARD_TEMPLATE = "dashboard.html"
 BUDGET_TEMPLATE = "budget.html"
 PROFILE_TEMPLATE = "profile.html"
 SETTING_TEMPLATE = "setting.html"
+ACCOUNTS_TEMPLATE = "accounts.html"
 EXPENSES_TEMPLATE = "expenses.html"
+INVESTMENTS_TEMPLATE = "investments.html"
 
 # ---- Form field names (the name="..." on each <input>) ------------------------
 # Sign up form:  first_name, last_name, email, password
@@ -63,11 +65,15 @@ def template_variables():
       {{ user.first_name }} {{ user.last_name }} {{ user.email }} {{ user.phone }} ...
           the signed-in user (empty on the login and sign up pages)
       {{ settings.date_format }} {{ settings.language }} {{ settings.week_start }}
+      {{ settings.email_notifications }} {{ settings.budget_alerts }}
           the user's settings, and {{ settings.options }} for building dropdowns
+      {{ expense_categories }}
+          the nine expense category names, for the Add Expense dropdown
     """
     return {
         "user": current_user(),
         "settings": {**current_settings(), "options": settings_options_for_templates()},
+        "expense_categories": EXPENSE_CATEGORIES,
     }
 
 
@@ -174,7 +180,20 @@ def setting():
     return render_template(SETTING_TEMPLATE)
 
 
+@pages_bp.route("/accounts")
+@login_required
+def accounts():
+    """Bank accounts page ("Manage accounts" on the Settings > Connected bank tab goes here)."""
+    return render_template(ACCOUNTS_TEMPLATE)
+
+
 @pages_bp.route("/expenses")
 @login_required
 def expenses():
     return render_template(EXPENSES_TEMPLATE)
+
+
+@pages_bp.route("/investments")
+@login_required
+def investments():
+    return render_template(INVESTMENTS_TEMPLATE)

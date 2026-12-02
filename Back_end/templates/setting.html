@@ -1,59 +1,129 @@
 <!DOCTYPE html>
 <html>
-<head><title>Setting</title></head>
+<head>
+  <title>Settings</title>
+  <style>
+    .tabs button { padding: 6px 14px; }
+    .tabs button.active { font-weight: bold; border-bottom: 3px solid #2d7d46; }
+    .panel { margin-top: 14px; }
+    .toggle-row { display: flex; justify-content: space-between; align-items: center; max-width: 480px; padding: 10px 0; border-bottom: 1px solid #eee; }
+    /* The on/off slide: a checkbox drawn as a switch (it only looks on/off, it sends nothing yet) */
+    .switch { position: relative; width: 44px; height: 24px; flex: none; }
+    .switch input { opacity: 0; width: 100%; height: 100%; margin: 0; position: absolute; cursor: pointer; z-index: 1; }
+    .switch span { position: absolute; inset: 0; background: #bbb; border-radius: 24px; transition: .2s; }
+    .switch span::after { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; }
+    .switch input:checked + span { background: #2d7d46; }
+    .switch input:checked + span::after { transform: translateX(20px); }
+    .bank-row { display: flex; justify-content: space-between; max-width: 480px; padding: 8px 0; border-bottom: 1px solid #eee; }
+  </style>
+</head>
 <body>
-  <nav> <a href="/profile">Profile</a> | <a href="/setting">Setting</a></nav>
-  <nav><a href="/dashboard">Dashboard</a> | <a href="/budget">Budget</a> | <a href="/expenses">Expenses</a> | <a href="/logout">Log out</a></nav>
+  {% include "_nav.html" %}
   <h1>Settings</h1>
-  <p>Manage preferences and alerts for your workspace.</p>
-  <!-- Tabs "Notification" and "Connected bank" are not built yet -->
+  <p>Manage your preferences, alerts and connected accounts.</p>
 
-  <h2>Preferences</h2>
-  <p>Manage how dates and other information appear across Money.</p>
-
-  <!-- The choices come from the backend (settings.options), and the saved value is pre-selected.
-       Each dropdown saves by itself as soon as it changes. -->
-  <label>Language
-    <select name="language">
-      {% for o in settings.options.languages %}
-        <option value="{{ o.value }}" {% if o.value == settings.language %}selected{% endif %}>{{ o.label }}</option>
-      {% endfor %}
-    </select>
-  </label>
-
-  <label>Date format
-    <select name="date_format">
-      {% for o in settings.options.date_formats %}
-        <option value="{{ o.value }}" {% if o.value == settings.date_format %}selected{% endif %}>{{ o.label }}</option>
-      {% endfor %}
-    </select>
-  </label>
-
-  <label>Week starts on
-    <select name="week_start">
-      {% for o in settings.options.week_starts %}
-        <option value="{{ o.value }}" {% if o.value == settings.week_start %}selected{% endif %}>{{ o.label }}</option>
-      {% endfor %}
-    </select>
-  </label>
+  <div class="tabs">
+    <button type="button" data-tab="general" class="active">General</button>
+    <button type="button" data-tab="notifications">Notifications</button>
+    <button type="button" data-tab="bank">Connected bank</button>
+  </div>
   <p id="message"></p>
 
-  <!-- Account email: saves through PUT /api/profile (the same endpoint the Profile page uses).
-       The new email is written to the database right away and is what they sign in with next time. -->
-  <h2>Account email</h2>
-  <form id="email-form">
-    <label>Email <input type="email" name="email" value="{{ user.email }}" required></label>
-    <button type="submit">Update email</button>
-  </form>
-  <p id="email-message"></p>
+  <!-- ===================== General (the default tab) ===================== -->
+  <div class="panel" id="tab-general">
+    <h2>Preferences</h2>
+    <p>Manage how dates and other information appear across Money.</p>
 
-  <h3>Log out</h3>
-  <p>Sign out of your Money account on this device.</p>
-  <a href="/logout">Log out</a>
+    <!-- The choices come from the backend (settings.options) and the saved value is pre-selected.
+         Each dropdown saves by itself as soon as it changes.
+
+         ADD A SETTING: copy a <label> block below, make `name` the setting's name (see the
+         "NEW SETTING TEMPLATE" in settings_routes.py) and loop over its options:
+
+         <label>Theme
+           <select name="theme" data-setting>
+             {% raw %}{% for o in settings.options.themes %}
+               <option value="{{ o.value }}" {% if o.value == settings.theme %}selected{% endif %}>{{ o.label }}</option>
+             {% endfor %}{% endraw %}
+           </select>
+         </label>
+         (for that you also add "themes" to OPTIONS in settings_routes.py)  -->
+    <label>Language
+      <select name="language" data-setting>
+        {% for o in settings.options.languages %}
+          <option value="{{ o.value }}" {% if o.value == settings.language %}selected{% endif %}>{{ o.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <br>
+    <label>Date format
+      <select name="date_format" data-setting>
+        {% for o in settings.options.date_formats %}
+          <option value="{{ o.value }}" {% if o.value == settings.date_format %}selected{% endif %}>{{ o.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <br>
+    <label>Week starts on
+      <select name="week_start" data-setting>
+        {% for o in settings.options.week_starts %}
+          <option value="{{ o.value }}" {% if o.value == settings.week_start %}selected{% endif %}>{{ o.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <!-- Account email: saves through PUT /api/profile (the same endpoint the Profile page uses).
+         The new email is written to the database right away and is what they sign in with next time. -->
+    <h2>Account email</h2>
+    <form id="email-form">
+      <label>Email <input type="email" name="email" value="{{ user.email }}" required></label>
+      <button type="submit">Update email</button>
+    </form>
+    <p id="email-message"></p>
+
+    <h3>Log out</h3>
+    <p>Sign out of your Money account on this device.</p>
+    <a href="/logout">Log out</a>
+  </div>
+
+  <!-- ===================== Notifications ===================== -->
+  <!-- Two on/off slides. They are saved (and are still set after you log in again) but do
+       not send anything yet. -->
+  <div class="panel" id="tab-notifications" hidden>
+    <h2>Notifications</h2>
+    <p>Choose which alerts you want to receive.</p>
+    <div class="toggle-row">
+      <div><strong>Email notifications</strong><br><small>Account activity and updates by email.</small></div>
+      <label class="switch"><input type="checkbox" name="email_notifications" data-flag {% if settings.email_notifications %}checked{% endif %}><span></span></label>
+    </div>
+    <div class="toggle-row">
+      <div><strong>Budget alerts</strong><br><small>A heads-up when you get close to a budget.</small></div>
+      <label class="switch"><input type="checkbox" name="budget_alerts" data-flag {% if settings.budget_alerts %}checked{% endif %}><span></span></label>
+    </div>
+  </div>
+
+  <!-- ===================== Connected bank ===================== -->
+  <div class="panel" id="tab-bank" hidden>
+    <h2>Connected bank</h2>
+    <p>Accounts connected through Plaid or typed in by you.</p>
+    <p id="bank-empty" hidden><strong>No connected accounts.</strong> Use Manage accounts to connect or add one.</p>
+    <div id="bank-list"></div>
+    <p><a href="/accounts"><button type="button">Manage accounts</button></a></p>
+  </div>
 
   <script>
     const message = document.getElementById("message");
 
+    // ---------- tabs ----------
+    document.querySelectorAll(".tabs button").forEach(button =>
+      button.addEventListener("click", () => {
+        document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b === button));
+        ["general", "notifications", "bank"].forEach(name =>
+          document.getElementById("tab-" + name).hidden = name !== button.dataset.tab);
+        if (button.dataset.tab === "bank") loadBank();
+      }));
+
+    // ---------- saving a setting ----------
     async function save(name, value) {
       const res = await fetch("/api/settings", {
         method: "PUT",
@@ -63,19 +133,24 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         message.textContent = data.error || "Could not save.";
-        return;
+        return false;
       }
       message.textContent = "Saved.";
-      // A new date format changes every date on every page, so reload to show it.
-      // (Language and week start are only saved for now, nothing changes yet.)
-      if (name === "date_format") location.reload();
+      return true;
     }
+    document.querySelectorAll("select[data-setting]").forEach(select =>
+      select.addEventListener("change", async () => {
+        const ok = await save(select.name, select.value);
+        // A new date format changes every date on every page, so reload to show it.
+        // (Language and week start are only saved for now, nothing changes yet.)
+        if (ok && select.name === "date_format") location.reload();
+      }));
+    document.querySelectorAll("input[data-flag]").forEach(box =>
+      box.addEventListener("change", async () => {
+        if (!(await save(box.name, box.checked))) box.checked = !box.checked;   // put it back if it failed
+      }));
 
-    document.querySelectorAll("select").forEach(sel =>
-      sel.addEventListener("change", () => save(sel.name, sel.value))
-    );
-
-    // Account email form
+    // ---------- account email ----------
     const emailForm = document.getElementById("email-form");
     const emailMessage = document.getElementById("email-message");
     emailForm.addEventListener("submit", async (e) => {
@@ -93,6 +168,29 @@
       emailForm.elements.email.value = data.user.email;   // shown the way it was saved (lowercase)
       emailMessage.textContent = "Email updated. Use it the next time you sign in.";
     });
+
+    // ---------- connected bank tab ----------
+    function money(n) {
+      return "$" + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    async function loadBank() {
+      const res = await fetch("/api/accounts");
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = document.getElementById("bank-list");
+      list.replaceChildren();
+      data.accounts.forEach(a => {
+        const row = document.createElement("div");
+        row.className = "bank-row";
+        const left = document.createElement("span");
+        left.textContent = a.name + (a.last4 ? " ·· " + a.last4 : "") + " (" + a.kind_label + (a.institution_name ? ", " + a.institution_name : "") + ")";
+        const right = document.createElement("strong");
+        right.textContent = a.balance === null ? "" : money(a.balance);
+        row.append(left, right);
+        list.append(row);
+      });
+      document.getElementById("bank-empty").hidden = data.accounts.length > 0;
+    }
   </script>
 </body>
 </html>

@@ -3,13 +3,17 @@
 Endpoints (need a signed-in user, otherwise 401)
     GET /api/settings    -> {settings: {...}, options: {...}}
     PUT /api/settings    (also PATCH) change one or more; send only what changed
-                         {language, date_format, week_start}
+                         {language, date_format, week_start,
+                          email_notifications, budget_alerts}
 
 What each setting does today
     language    saved only. Spanish and French can be chosen but nothing changes yet
     date_format works now: every date the backend formats for display follows it
                 (see format_date). Dates are always STORED as YYYY-MM-DD
     week_start  saved only. Nothing changes yet
+    email_notifications, budget_alerts
+                the two switches on the Notifications tab. true / false, saved only:
+                they do not send anything yet (the page just shows them on or off)
 
 Values are forgiving about how they are written, so the React form's own wording
 works too: "English (US)" or "en-US", "dateFormat" or "date_format",
@@ -17,6 +21,9 @@ works too: "English (US)" or "en-US", "dateFormat" or "date_format",
 
 To offer a new choice, add it to LANGUAGES / DATE_FORMATS / WEEK_STARTS below
 The dropdowns on the settings page are built from these lists automatically
+
+TO ADD A WHOLE NEW SETTING (a dropdown or an on/off switch): follow the commented
+"NEW SETTING TEMPLATE" in the middle of this file. It is 4 small steps.
 """
 
 from datetime import datetime
@@ -31,6 +38,7 @@ settings_bp = Blueprint("settings", __name__, url_prefix="/api/settings")
 
 LANGUAGES = {                      # value saved -> label shown
     "en-US": "English (US)",
+    "en-GB": "English (UK)",
     "es": "Spanish",               # can be chosen, does nothing yet
     "fr": "French",                # can be chosen, does nothing yet
 }
@@ -42,7 +50,14 @@ DATE_FORMATS = {                   # value saved -> Python strftime pattern
 WEEK_STARTS = [                    # saved only, does nothing yet
     "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
 ]
-DEFAULTS = {"language": "en-US", "date_format": "MM/DD/YYYY", "week_start": "sunday"}
+# On/off switches (saved as 1/0 in the database, sent and received as true/false)
+FLAGS = ["email_notifications", "budget_alerts"]
+DEFAULTS = {
+    "language": "en-US", "date_format": "MM/DD/YYYY", "week_start": "sunday",
+    "email_notifications": True, "budget_alerts": True,
+}
+# Every column of `user_settings` besides user_id, in one fixed list (used to build the SQL)
+SETTING_COLUMNS = ["language", "date_format", "week_start", *FLAGS]
 
 # Dropdown choices for the front end, as {value, label} pairs
 OPTIONS = {
@@ -61,6 +76,24 @@ def _lookup(pairs):
     return table
 
 
+# ---------------------------------------------------------------------------------
+# NEW SETTING TEMPLATE (copy these 4 steps; nothing here is active until you uncomment)
+#
+#  1) Database: add the column in schema.sql (inside user_settings) AND in ADDED_COLUMNS
+#     in db_connection.py so older database files get it too, e.g.
+#         ("theme", "TEXT DEFAULT 'light'")            # a dropdown
+#         ("sound_effects", "INTEGER DEFAULT 1")       # an on/off switch
+#  2) Default:   add it to DEFAULTS above, e.g.   "theme": "light"
+#  3) Allowed values:
+#       dropdown ->  THEMES = {"light": "Light", "dark": "Dark"}
+#                    and add to SETTING_FIELDS below:
+#                    "theme": (("theme",), _lookup(THEMES.items()), "Unsupported theme."),
+#       switch   ->  just add its name to FLAGS above (nothing else, true/false is checked for you)
+#  4) Column list: add the name to SETTING_COLUMNS above (a new switch is added there
+#     automatically through FLAGS).
+#  Then GET/PUT /api/settings carry it. Add it to the Settings page's form to show it.
+# ---------------------------------------------------------------------------------
+
 # setting name -> (names it may be sent under, accepted values, error message)
 SETTING_FIELDS = {
     "language": (("language",), _lookup(LANGUAGES.items()), "Unsupported language."),
@@ -77,17 +110,29 @@ SETTING_FIELDS = {
 }
 
 
+def _camel(name):
+    """email_notifications -> emailNotifications (the React name)."""
+    first, *rest = name.split("_")
+    return first + "".join(word.capitalize() for word in rest)
+
+
 # ===========================
 # Helpers other files use
 # ===========================
 def get_settings(conn, user_id):
-    """The user's {language, date_format, week_start}; the defaults if never changed.
+    """The user's settings dict (see DEFAULTS); the defaults if never changed.
     `conn` is an open connection from `with db() as conn:`."""
     row = conn.execute(
-        "SELECT language, date_format, week_start FROM user_settings WHERE user_id = ?",
+        f"SELECT {', '.join(SETTING_COLUMNS)} FROM user_settings WHERE user_id = ?",
         (user_id,),
     ).fetchone()
-    return {**DEFAULTS, **dict(row)} if row else dict(DEFAULTS)
+    settings = dict(DEFAULTS)
+    if row:
+        for column in SETTING_COLUMNS:
+            if row[column] is None:
+                continue                                  # keep the default
+            settings[column] = bool(row[column]) if column in FLAGS else row[column]
+    return settings
 
 
 def current_settings():
@@ -131,8 +176,10 @@ def settings_options_for_templates():
 def _settings_json(settings):
     return {
         **settings,
-        "language_label": LANGUAGES[settings["language"]],
+        "language_label": LANGUAGES.get(settings["language"], settings["language"]),
         "week_start_label": settings["week_start"].capitalize(),
+        # The same values under the names the React pages use
+        "week_starts_on": settings["week_start"].capitalize(),
     }
 
 
@@ -153,24 +200,33 @@ def update_settings():
     data = json_body()
     changes = {}
     for setting, (names, accepted, message) in SETTING_FIELDS.items():
-        value = pick(data, *names, default=None)
         if any(name in data for name in names):
+            value = pick(data, *names, default=None)
             stored = accepted.get(value.strip().lower()) if isinstance(value, str) else None
             if stored is None:
                 return jsonify(error=message), 400
             changes[setting] = stored
+    for flag in FLAGS:                       # on/off switches must be true or false
+        camel = _camel(flag)
+        if flag in data or camel in data:
+            value = pick(data, flag, camel)
+            if not isinstance(value, bool):
+                return jsonify(error=f"{flag} must be true or false."), 400
+            changes[flag] = value
     if not changes:
         return jsonify(error="Nothing to update."), 400
 
     with db() as conn:
         new = {**get_settings(conn, g.user["user_id"]), **changes}
-        # "Upsert": create the user's row the first time, update it afterwards
+        # "Upsert": create the user's row the first time, update it afterwards.
+        # Column names come from the fixed SETTING_COLUMNS list, never from the user.
+        columns = ", ".join(SETTING_COLUMNS)
+        marks = ", ".join("?" for _ in SETTING_COLUMNS)
+        updates = ", ".join(f"{c} = excluded.{c}" for c in SETTING_COLUMNS)
         conn.execute(
-            "INSERT INTO user_settings (user_id, language, date_format, week_start)"
-            " VALUES (?, ?, ?, ?)"
-            " ON CONFLICT(user_id) DO UPDATE SET language = excluded.language,"
-            " date_format = excluded.date_format, week_start = excluded.week_start",
-            (g.user["user_id"], new["language"], new["date_format"], new["week_start"]),
+            f"INSERT INTO user_settings (user_id, {columns}) VALUES (?, {marks})"
+            f" ON CONFLICT(user_id) DO UPDATE SET {updates}",
+            (g.user["user_id"], *(int(new[c]) if c in FLAGS else new[c] for c in SETTING_COLUMNS)),
         )
     g.pop("_settings", None)   # forget the cached copy so the rest of this request sees the change
     return jsonify(settings=_settings_json(new), options=OPTIONS)

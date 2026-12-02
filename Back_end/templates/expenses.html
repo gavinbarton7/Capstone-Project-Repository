@@ -1,14 +1,172 @@
 <!DOCTYPE html>
 <html>
-<head><title>Expenses</title></head>
+<head>
+  <title>Expenses</title>
+  <style>
+    .boxes { display: flex; gap: 14px; flex-wrap: wrap; margin: 14px 0; }
+    .box { border: 1px solid #999; padding: 10px 16px; min-width: 150px; }
+    .box small { display: block; color: #666; }
+    .box strong { font-size: 20px; min-height: 24px; display: block; }
+    #expense-form { border: 2px solid #333; background: #f2f2f2; padding: 12px; margin: 12px 0; max-width: 520px; }
+    #expense-form label { display: block; margin: 6px 0; }
+  </style>
+</head>
 <body>
-  <nav> <a href="/profile">Profile</a> | <a href="/setting">Setting</a></nav>
-  <nav><a href="/dashboard">Dashboard</a> | <a href="/budget">Budget</a> | <a href="/expenses">Expenses</a> | <a href="/logout">Log out</a></nav>
+  {% include "_nav.html" %}
   <h1>Expenses</h1>
-  <p> Display the expenses here! </p>
-  <br>
-  <p>For prototype, be able to text expenses here. </p>
-  <p>Database wise, display from 'expense' tab.</p>
-  <p>ie. type it and instantly sort, or use connected acc.</p>
+  <p>Add what you spend by hand. Entries here fill in the budget bars and recent transactions on the Dashboard.</p>
+
+  <!-- The three boxes. Total expenses is a count. Top category stays blank until there is an expense;
+       when categories tie, every tied category is shown. -->
+  <div class="boxes">
+    <div class="box"><small>Total spent</small><strong id="total-spent">$0.00</strong></div>
+    <div class="box"><small>Total expenses</small><strong id="total-count">0</strong></div>
+    <div class="box"><small>Top category</small><strong id="top-category"></strong></div>
+  </div>
+
+  <!-- Shown only while the person has no card or account yet -->
+  <p id="no-accounts-banner" hidden><strong>Add your credit card</strong> (below) to see your expenses by card, or connect your bank.</p>
+
+  <p><button type="button" id="add-expense-btn">Add Expense</button></p>
+
+  <!-- Add Expense: description, amount, category (required), date. Saved through POST /api/expenses.
+       Cancel just hides the form; nothing is saved until Save expense. -->
+  <form id="expense-form" hidden>
+    <h3>Add an expense</h3>
+    <label>Description <input name="description" maxlength="100" required placeholder="e.g. Haircut"></label>
+    <label>Amount <input name="amount" inputmode="decimal" required placeholder="0.00"></label>
+    <label>Category
+      <select name="category" required>
+        <option value="" disabled selected>Select a category</option>
+        {% for name in expense_categories %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Date <input type="date" name="date" required></label>
+    <label>Paid with (optional)
+      <select name="account_id"><option value="">Cash / other</option></select>
+    </label>
+    <button type="button" id="cancel-expense-btn">Cancel</button>
+    <button type="submit">Save expense</button>
+  </form>
+  <p id="expense-message"></p>
+
+  {% include "_plaid_panel.html" %}
+
+  <h2>Recent expenses</h2>
+  <label>Show
+    <select id="account-filter"><option value="">All accounts</option></select>
+  </label>
+
+  <table border="1" cellpadding="4">
+    <thead><tr><th>Description</th><th>Category</th><th>Date</th><th>Source</th><th>Account</th><th>Amount</th><th></th></tr></thead>
+    <tbody id="expense-rows"></tbody>
+  </table>
+  <p id="no-expenses">No expenses yet.</p>
+
+  {% include "_accounts_panel.html" %}
+
+  <script>
+    const rows = document.getElementById("expense-rows");
+    const filter = document.getElementById("account-filter");
+    const expenseForm = document.getElementById("expense-form");
+    const expenseMessage = document.getElementById("expense-message");
+
+    function money(n) {
+      return "$" + n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    function cell(text) {
+      const td = document.createElement("td");
+      td.textContent = text;       // textContent: what people type is never run as HTML
+      return td;
+    }
+    function today() {             // the date picker's value, in the person's own time zone
+      const now = new Date();
+      return new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    }
+
+    // ---------- the list and the three boxes ----------
+    async function loadExpenses() {
+      const query = filter.value ? "?account_id=" + encodeURIComponent(filter.value) : "";
+      const res = await fetch("/api/expenses" + query);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      rows.replaceChildren();
+      data.expenses.forEach(expense => {
+        const tr = document.createElement("tr");
+        tr.append(cell(expense.description), cell(expense.category), cell(expense.date_display),
+                  cell(expense.source_label), cell(expense.account_name), cell("-" + money(expense.amount)));
+        const last = document.createElement("td");
+        if (expense.source === "manual") {            // bank transactions can't be deleted
+          const del = document.createElement("button");
+          del.textContent = "Delete";
+          del.addEventListener("click", async () => {
+            if (!confirm("Delete " + expense.description + "?")) return;
+            await fetch("/api/expenses/" + expense.id, { method: "DELETE" });
+            loadExpenses();
+          });
+          last.append(del);
+        }
+        tr.append(last);
+        rows.append(tr);
+      });
+
+      const summary = data.summary;
+      // Blank until there is something to show
+      document.getElementById("total-spent").textContent = summary.total_expenses ? money(summary.total_spent) : "$0.00";
+      document.getElementById("total-count").textContent = summary.total_expenses;
+      document.getElementById("top-category").textContent = summary.top_category;
+      document.getElementById("no-expenses").hidden = data.count > 0;
+      document.getElementById("no-accounts-banner").hidden = data.has_accounts;
+    }
+    window.loadExpenses = loadExpenses;     // _plaid_panel.html calls it after a bank refresh
+    filter.addEventListener("change", loadExpenses);
+
+    // ---------- Add Expense / Cancel / Save expense ----------
+    document.getElementById("add-expense-btn").addEventListener("click", () => {
+      expenseForm.elements.date.value = expenseForm.elements.date.value || today();
+      expenseForm.elements.date.max = today();
+      expenseForm.hidden = false;
+      expenseForm.elements.description.focus();
+    });
+    document.getElementById("cancel-expense-btn").addEventListener("click", () => {
+      expenseForm.hidden = true;                 // removes the bar, nothing is saved
+      expenseForm.reset();
+    });
+    expenseForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const res = await fetch("/api/expenses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.fromEntries(new FormData(expenseForm))),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        expenseMessage.textContent = data.error || "Could not save the expense.";
+        return;
+      }
+      expenseMessage.textContent = "Saved " + data.expense.description + ".";
+      expenseForm.reset();
+      expenseForm.hidden = true;
+      loadExpenses();
+    });
+
+    // ---------- the cards & accounts panel tells us when the list changes ----------
+    window.addEventListener("accounts-changed", (event) => {
+      const data = event.detail;
+      const chosen = filter.value;
+      filter.replaceChildren(new Option("All accounts", ""));
+      data.accounts.forEach(a => filter.append(new Option(a.name + (a.last4 ? " ..." + a.last4 : ""), a.id)));
+      filter.append(new Option("Cash / other", "none"));
+      filter.value = [...filter.options].some(o => o.value === chosen) ? chosen : "";
+
+      const paidWith = expenseForm.elements.account_id;
+      paidWith.replaceChildren(new Option("Cash / other", ""));
+      data.accounts.forEach(a => paidWith.append(new Option(a.name + (a.last4 ? " ..." + a.last4 : ""), a.id)));
+      loadExpenses();
+    });
+    // First load. (The accounts panel also triggers a reload once it knows the accounts.)
+    loadExpenses();
+  </script>
 </body>
 </html>
