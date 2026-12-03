@@ -1,14 +1,22 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import {
+    addExpense,
+    deleteExpense,
+    loadExpenses
+} from '../backend'
+
+// Today's date in the person's own time zone (toISOString() uses UTC, which is already
+// "tomorrow" in the evening in the US, and the backend rejects future dates).
+function localToday() {
+    const now = new Date()
+    const month = String(now.getMonth() + 1).padStart(2, '0')
+    const day = String(now.getDate()).padStart(2, '0')
+    return `${now.getFullYear()}-${month}-${day}`
+}
 
 function Expenses() {
-    const [expenses, setExpenses] = useState(() => {
-        try {
-            const savedExpenses = localStorage.getItem('money-expenses')
-            return savedExpenses ? JSON.parse(savedExpenses) : []
-        } catch {
-            return []
-        }
-    })
+    // The expenses come from the backend (saved in the database), newest first
+    const [expenses, setExpenses] = useState([])
 
     const [showForm, setShowForm] = useState(false)
     const [errorMessage, setErrorMessage] = useState('')
@@ -17,7 +25,7 @@ function Expenses() {
         description: '',
         amount: '',
         category: 'Groceries',
-        date: new Date().toISOString().split('T')[0]
+        date: localToday()
     })
 
     const categories = [
@@ -41,16 +49,13 @@ function Expenses() {
         }))
     }
 
-    function saveExpenses(updatedExpenses) {
-        setExpenses(updatedExpenses)
+    useEffect(() => {
+        loadExpenses()
+            .then(setExpenses)
+            .catch(error => setErrorMessage(error.message))
+    }, [])
 
-        localStorage.setItem(
-            'money-expenses',
-            JSON.stringify(updatedExpenses)
-        )
-    }
-
-    function handleSubmit(event) {
+    async function handleSubmit(event) {
         event.preventDefault()
 
         const amount = Number(form.amount)
@@ -70,39 +75,40 @@ function Expenses() {
             return
         }
 
-        const newExpense = {
-            id: Date.now(),
-            description: form.description.trim(),
-            amount,
-            category: form.category,
-            date: form.date,
-            source: 'Manual'
+        try {
+            // Saved by the backend, which sends the saved expense back
+            await addExpense({
+                description: form.description.trim(),
+                amount,
+                category: form.category,
+                date: form.date
+            })
+            setExpenses(await loadExpenses())
+        } catch (error) {
+            setErrorMessage(error.message)
+            return
         }
-
-        const updatedExpenses = [
-            newExpense,
-            ...expenses
-        ]
-
-        saveExpenses(updatedExpenses)
 
         setForm({
             description: '',
             amount: '',
             category: 'Groceries',
-            date: new Date().toISOString().split('T')[0]
+            date: localToday()
         })
 
         setErrorMessage('')
         setShowForm(false)
     }
 
-    function handleDelete(id) {
-        const updatedExpenses = expenses.filter(
-            expense => expense.id !== id
-        )
-
-        saveExpenses(updatedExpenses)
+    async function handleDelete(id) {
+        try {
+            await deleteExpense(id)
+            setExpenses(
+                expenses.filter(expense => expense.id !== id)
+            )
+        } catch (error) {
+            setErrorMessage(error.message)
+        }
     }
 
     const totalSpent = expenses.reduce(
@@ -122,10 +128,25 @@ function Expenses() {
         {}
     )
 
+    // Blank until there is an expense. When categories tie for the top spot, all are shown.
+    const highestCents = Math.max(
+        0,
+        ...Object.values(categoryTotals).map(total =>
+            Math.round(total * 100)
+        )
+    )
+
     const topCategory =
-        Object.entries(categoryTotals).sort(
-            (a, b) => b[1] - a[1]
-        )[0]?.[0] || 'None'
+        highestCents > 0
+            ? categories
+                .filter(
+                    name =>
+                        Math.round(
+                            (categoryTotals[name] || 0) * 100
+                        ) === highestCents
+                )
+                .join(', ')
+            : ''
 
     return (
         <div className="dashboard-content expenses-page">

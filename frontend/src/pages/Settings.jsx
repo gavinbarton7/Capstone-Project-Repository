@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-
+import {
+    loadAccounts,
+    disconnectPlaid,
+    loadSettings,
+    saveSetting
+} from '../backend'
 const defaultSettings = {
     language: 'English (US)',
     dateFormat: 'MM/DD/YYYY',
@@ -16,60 +21,24 @@ function Settings() {
     const [logoutError, setLogoutError] = useState('')
     const [isLoggingOut, setIsLoggingOut] = useState(false)
 
-    const [settings, setSettings] = useState(() => {
-        try {
-            const saved =
-                localStorage.getItem('money-settings')
-
-            return saved
-                ? {
-                    ...defaultSettings,
-                    ...JSON.parse(saved)
-                }
-                : defaultSettings
-        } catch {
-            return defaultSettings
-        }
-    })
-
-    const [bankAccounts, setBankAccounts] = useState(() => {
-        try {
-            const saved =
-                localStorage.getItem('money-bank-accounts')
-
-            return saved
-                ? JSON.parse(saved)
-                : []
-        } catch {
-            return []
-        }
-    })
-
+    // Settings and connected accounts come from the backend (saved per person)
+    const [settings, setSettings] = useState(defaultSettings)
+    const [settingsError, setSettingsError] = useState('')
+    const [bankAccounts, setBankAccounts] = useState([])
+    const [confirmDisconnect, setConfirmDisconnect] = useState(false)
+    const [isDisconnecting, setIsDisconnecting] = useState(false)
+    const [disconnectMessage, setDisconnectMessage] = useState('')
     useEffect(() => {
-        localStorage.setItem(
-            'money-settings',
-            JSON.stringify(settings)
-        )
-    }, [settings])
-
+        loadSettings()
+            .then(setSettings)
+            .catch(error => setSettingsError(error.message))
+    }, [])
     useEffect(() => {
         function refreshBankAccounts() {
-            try {
-                const saved =
-                    localStorage.getItem(
-                        'money-bank-accounts'
-                    )
-
-                setBankAccounts(
-                    saved
-                        ? JSON.parse(saved)
-                        : []
-                )
-            } catch {
-                setBankAccounts([])
-            }
+            loadAccounts()
+                .then(setBankAccounts)
+                .catch(() => setBankAccounts([]))
         }
-
         refreshBankAccounts()
 
         window.addEventListener(
@@ -85,11 +54,42 @@ function Settings() {
         }
     }, [])
 
-    function updateSetting(name, value) {
+    // Shows the change right away, saves it, and puts the old value back if saving fails
+    async function updateSetting(name, value) {
+        const previous = settings[name]
+        setSettingsError('')
         setSettings(prev => ({
             ...prev,
             [name]: value
         }))
+        try {
+            setSettings(await saveSetting(name, value))
+        } catch (error) {
+            setSettingsError(error.message)
+            setSettings(prev => ({
+                ...prev,
+                [name]: previous
+            }))
+        }
+    }
+
+    // Unhooks Plaid: removes the linked banks and everything that came from Plaid
+    async function handleDisconnectPlaid() {
+        setIsDisconnecting(true)
+        setDisconnectMessage('')
+
+        try {
+            await disconnectPlaid()
+            setBankAccounts([])
+            setConfirmDisconnect(false)
+            setDisconnectMessage(
+                'Plaid is disconnected. Your bank data has been removed.'
+            )
+        } catch (error) {
+            setDisconnectMessage(error.message)
+        } finally {
+            setIsDisconnecting(false)
+        }
     }
 
     async function handleLogout() {
@@ -203,6 +203,12 @@ function Settings() {
                     </button>
 
                 </div>
+
+                {settingsError && (
+                    <div className="settings-error-message">
+                        {settingsError}
+                    </div>
+                )}
 
                 {activeTab === 'general' && (
                     <div className="settings-card">
@@ -592,6 +598,69 @@ function Settings() {
                             </button>
 
                         </div>
+
+                        <div className="settings-divider" />
+
+                        <div className="settings-action-row">
+
+                            <div>
+                                <strong>
+                                    Disconnect Plaid
+                                </strong>
+
+                                <p>
+                                    Removes the linked banks and
+                                    everything pulled from Plaid
+                                    (accounts, imported expenses and
+                                    investments). Expenses you typed
+                                    in yourself are kept.
+                                </p>
+                            </div>
+
+                            {confirmDisconnect ? (
+                                <div className="settings-confirm-buttons">
+                                    <button
+                                        type="button"
+                                        className="settings-logout-button"
+                                        onClick={handleDisconnectPlaid}
+                                        disabled={isDisconnecting}
+                                    >
+                                        {isDisconnecting
+                                            ? 'Disconnecting...'
+                                            : 'Yes, disconnect'}
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        className="settings-green-button"
+                                        onClick={() =>
+                                            setConfirmDisconnect(false)
+                                        }
+                                        disabled={isDisconnecting}
+                                    >
+                                        Cancel
+                                    </button>
+                                </div>
+                            ) : (
+                                <button
+                                    type="button"
+                                    className="settings-logout-button"
+                                    onClick={() => {
+                                        setDisconnectMessage('')
+                                        setConfirmDisconnect(true)
+                                    }}
+                                >
+                                    Disconnect Plaid
+                                </button>
+                            )}
+
+                        </div>
+
+                        {disconnectMessage && (
+                            <div className="settings-error-message">
+                                {disconnectMessage}
+                            </div>
+                        )}
 
                     </div>
                 )}

@@ -7,7 +7,7 @@ forwards /api/... to this backend (port 8000). That is the best way to work. But
 
 the backend can serve the finished site itself, so ONE command runs everything:
 
-    python backend/app.py               ->   http://127.0.0.1:8000
+    python Back_end/app.py               ->   http://127.0.0.1:8000
 
 Where it looks for the build (first match wins)
     1. the FRONTEND_DIST environment variable (a folder path)
