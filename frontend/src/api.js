@@ -68,3 +68,79 @@ export function updateSettings(changes) {
 }
 
 export const PROFILE_UPDATED_EVENT = 'money:profile-updated'
+
+// ---------------------------------------------------------------------------
+// Added for the Testing Website copy: the pages below used to keep their data
+// in localStorage. These call the Flask backend instead (Back_end/API_ENDPOINTS.md).
+// ---------------------------------------------------------------------------
+
+// Expenses: GET /api/expenses?from=YYYY-MM-DD&to=...&limit=...
+export function getExpenses(filters = {}) {
+    const query = new URLSearchParams()
+    Object.entries(filters).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== '') {
+            query.set(key, value)
+        }
+    })
+    const text = query.toString()
+    return request('GET', `/expenses${text ? `?${text}` : ''}`)
+}
+
+export function addExpense({ description, amount, category, date, accountId }) {
+    return request('POST', '/expenses', {
+        description,
+        amount,
+        category,
+        date,
+        account_id: accountId || null,
+    })
+}
+
+export function deleteExpense(id) {
+    return request('DELETE', `/expenses/${id}`)
+}
+
+// Cards & bank accounts saved for this person (typed in or linked with Plaid)
+export function getAccounts() {
+    return request('GET', '/accounts')
+}
+
+// Monthly budget plan: { budget: { exists, limits: { Groceries: 200, ... } } }
+export function getBudget() {
+    return request('GET', '/budget')
+}
+
+export function saveBudget(limits) {
+    return request('PUT', '/budget', { limits })
+}
+
+// Plaid
+export function createPlaidLinkToken(product) {
+    return request('POST', '/plaid/link-token', product ? { product } : {})
+}
+
+export function exchangePlaidToken({ publicToken, institutionName, product }) {
+    return request('POST', '/plaid/exchange-token', {
+        public_token: publicToken,
+        institution_name: institutionName || undefined,
+        product: product || undefined,
+    })
+}
+
+export function syncPlaidTransactions() {
+    return request('POST', '/plaid/sync')
+}
+
+// Disconnect every Plaid-linked bank: removes its accounts, the expenses imported
+// from them and its investments. Returns { removed_banks, removed_accounts, removed_expenses }
+export function disconnectPlaid() {
+    return request('POST', '/plaid/disconnect')
+}
+
+export function getInvestments() {
+    return request('GET', '/plaid/investments')
+}
+
+export function refreshInvestments() {
+    return request('POST', '/plaid/investments/refresh')
+}

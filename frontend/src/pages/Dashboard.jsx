@@ -1,11 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Icon } from '@iconify/react'
-import {
-    loadAccounts,
-    loadBudget,
-    loadExpenses,
-    saveBudgetPlan
-} from '../backend'
+import { getAccounts, getBudget, getExpenses, saveBudget as saveBudgetToServer } from '../api'
+import { parseISODate, toLocalISODate } from '../dates'
+
 const categorySettings = [
     {
         name: 'Groceries',
@@ -55,26 +52,62 @@ function formatMoney(value) {
 function Dashboard() {
     const [user, setUser] = useState(null)
 
-    // Expenses, accounts and the budget come from the backend (the database)
+    // Loaded from the backend (they used to be read from localStorage)
     const [expenses, setExpenses] = useState([])
+
+    // Checking + savings only: credit card balances are money owed, not assets
     const [bankAccounts, setBankAccounts] = useState([])
+
     const [budget, setBudget] = useState({})
+
     const [draftBudget, setDraftBudget] = useState({})
-    const [budgetError, setBudgetError] = useState('')
+
     const [showBudgetEditor, setShowBudgetEditor] =
         useState(false)
-    const budgetEditorRef = useRef(null)
 
-    // The editor opens at the top of the page. "Manage budget" is at the bottom, so
-    // scroll up to it, otherwise the button looks like it did nothing.
+    const [budgetError, setBudgetError] = useState('')
+    const [isSavingBudget, setIsSavingBudget] = useState(false)
+    const [loadError, setLoadError] = useState('')
+
     useEffect(() => {
-        if (showBudgetEditor && budgetEditorRef.current) {
-            budgetEditorRef.current.scrollIntoView({
-                behavior: 'smooth',
-                block: 'start'
-            })
+        async function loadData() {
+            // Six months back is all the page shows (chart + this month)
+            const today = new Date()
+            const from = toLocalISODate(
+                new Date(today.getFullYear(), today.getMonth() - 5, 1)
+            )
+
+            const [expenseResult, accountResult, budgetResult] =
+                await Promise.allSettled([
+                    getExpenses({ from, limit: 500 }),
+                    getAccounts(),
+                    getBudget()
+                ])
+
+            if (expenseResult.status === 'fulfilled') {
+                setExpenses(expenseResult.value.expenses || [])
+            }
+
+            if (accountResult.status === 'fulfilled') {
+                setBankAccounts(
+                    (accountResult.value.accounts || []).filter(
+                        account => account.kind !== 'credit_card'
+                    )
+                )
+            }
+
+            if (budgetResult.status === 'fulfilled') {
+                const plan = budgetResult.value.budget
+                setBudget(plan?.exists ? plan.limits || {} : {})
+            }
+
+            const failed = [expenseResult, accountResult, budgetResult]
+                .find(result => result.status === 'rejected')
+            setLoadError(failed ? failed.reason.message : '')
         }
-    }, [showBudgetEditor])
+
+        loadData()
+    }, [])
 
     useEffect(() => {
         async function loadUser() {
@@ -99,23 +132,8 @@ function Dashboard() {
         loadUser()
     }, [])
 
-    useEffect(() => {
-        loadExpenses().then(setExpenses).catch(() => {})
-        loadBudget().then(setBudget).catch(() => {})
-
-        // Credit cards are money owed, not assets, so only checking and savings count here
-        loadAccounts()
-            .then(accounts =>
-                setBankAccounts(
-                    accounts.filter(
-                        account => account.kind !== 'credit_card'
-                    )
-                )
-            )
-            .catch(() => {})
-    }, [])
-
     const now = new Date()
+
     const monthName = now.toLocaleDateString('en-US', {
         month: 'long'
     })
@@ -221,7 +239,8 @@ function Dashboard() {
     const recentTransactions = [...expenses]
         .sort(
             (a, b) =>
-                new Date(b.date) - new Date(a.date)
+                parseISODate(b.date) - parseISODate(a.date) ||
+                b.id - a.id
         )
         .slice(0, 5)
 
@@ -351,14 +370,18 @@ function Dashboard() {
             )
         })
 
+        setIsSavingBudget(true)
+        setBudgetError('')
+
         try {
-            // Saved by the backend, which sends the saved plan back
-            setBudget(await saveBudgetPlan(cleanedBudget))
+            const { budget: plan } = await saveBudgetToServer(cleanedBudget)
+            setBudget(plan?.exists ? plan.limits || {} : {})
+            setShowBudgetEditor(false)
         } catch (error) {
             setBudgetError(error.message)
-            return
+        } finally {
+            setIsSavingBudget(false)
         }
-        setShowBudgetEditor(false)
     }
 
     function getCategoryIcon(categoryName) {
@@ -410,11 +433,14 @@ function Dashboard() {
 
             </div>
 
+            {loadError && (
+                <div className="expense-error-message">
+                    {loadError}
+                </div>
+            )}
+
             {showBudgetEditor && (
-                <section
-                    className="dashboard-card budget-editor-card"
-                    ref={budgetEditorRef}
-                >
+                <section className="dashboard-card budget-editor-card">
 
                     <div className="section-heading">
                         <div>
@@ -471,6 +497,7 @@ function Dashboard() {
                     )}
 
                     <div className="budget-editor-actions">
+
                         <button
                             type="button"
                             className="expense-cancel-button"
@@ -485,8 +512,9 @@ function Dashboard() {
                             type="button"
                             className="expense-save-button"
                             onClick={saveBudget}
+                            disabled={isSavingBudget}
                         >
-                            Save budget
+                            {isSavingBudget ? 'Saving...' : 'Save budget'}
                         </button>
 
                     </div>
@@ -906,8 +934,8 @@ function Dashboard() {
                                         </div>
 
                                         <span className="transaction-date">
-                                            {new Date(
-                                                `${transaction.date}T00:00:00`
+                                            {parseISODate(
+                                                transaction.date
                                             ).toLocaleDateString(
                                                 'en-US',
                                                 {

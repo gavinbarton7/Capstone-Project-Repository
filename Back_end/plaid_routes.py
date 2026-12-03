@@ -8,16 +8,11 @@ Endpoints (all need a signed-in user, otherwise 401)
     POST /api/plaid/link-token       -> {link_token}    start Plaid Link in the browser
     POST /api/plaid/exchange-token   {public_token, institution_name?}
                                      Plaid Link finished: save the bank, add its accounts
-                                     (up to the limit of 5 per person) and do a first sync.
+                                     (all of them, no limit) and do a first sync.
                                      -> {item_id, accounts: [...], added_accounts,
                                          skipped_accounts, sync | sync_error}
     POST /api/plaid/sync             pull new transactions for every connected bank
                                      -> {added, modified, removed, skipped, items, errors}
-    DELETE /api/plaid/connection     DISCONNECT Plaid: removes every linked bank and everything that
-                                     came from Plaid (its cards/accounts, imported expenses and
-                                     investments) so the app looks empty again. Expenses and cards
-                                     typed in by hand, the budget and the profile are kept.
-                                     -> {banks, accounts, expenses, investments}
     POST /api/plaid/investments/refresh
                                      pull investment accounts + holdings (brokerage, 401(k), IRA ...)
                                      for every connected bank -> {items, accounts, holdings,
@@ -51,7 +46,7 @@ what counts as an expense, are in plaid_sync.py.
 The response of /exchange-token keeps the keys the React Bank accounts page already
 reads (item_id, accounts[].account_id/name/mask/subtype/current_balance ...) and adds
 `id` (our tracked account id) and `status` to each account:
-    "added" | "exists" | "skipped_limit" (already tracking 5) | "skipped_type" (a loan or investment account)
+    "added" | "exists" | "skipped_type" (a loan or investment account)
 """
 
 import os
@@ -289,7 +284,7 @@ def exchange_token():
             'error': 'Unable to retrieve Plaid accounts'
         }), 500
 
-    # Save the bank connection and its accounts (up to the limit of 5 per person).
+    # Save the bank connection and all its accounts (no limit; also copied to bank_accounts).
     try:
         with db() as conn:
             linked = plaid_sync.save_link(
@@ -359,40 +354,46 @@ def refresh_investments():
     return jsonify(totals)
 
 
-@plaid_bp.route('/connection', methods=['DELETE'])
+@plaid_bp.route('/disconnect', methods=['POST'])
 @login_required
 def disconnect_plaid():
-    """Unhook Plaid for the signed-in person (see the module docstring)."""
+    """Disconnect every bank linked through Plaid for the signed-in person
+    (the Disconnect Plaid button on the Bank Accounts page).
+
+    Deleting the plaid_items rows also removes, through ON DELETE CASCADE, the accounts
+    linked from those banks, the expenses imported from them and the investment
+    accounts/holdings. Typed-in accounts and manual expenses are not touched.
+    Plaid is also told to cancel each access token. If Plaid cannot be reached the
+    bank is still forgotten here, and the problem is only logged.
+    Returns { ok, removed_banks, removed_accounts, removed_expenses }."""
     user_id = g.user['user_id']
     with db() as conn:
         items = conn.execute(
-            'SELECT item_id, access_token, institution_name FROM plaid_items WHERE user_id = ?',
-            (user_id,),
+            'SELECT item_id, access_token FROM plaid_items WHERE user_id = ?', (user_id,)
         ).fetchall()
+        if not items:
+            return jsonify(ok=True, removed_banks=0, removed_accounts=0, removed_expenses=0)
 
-    # Tell Plaid to forget the bank too. Best effort: if it fails (offline, already removed)
-    # we still clear our own data, and the reason is in the developer log.
-    for item in items:
-        try:
-            _call('item_remove', plaid_client.item_remove,
-                  ItemRemoveRequest(access_token=plaid_sync.read_access_token(item)))
-        except Exception:                      # already logged by _call
-            pass
+        removed_accounts = conn.execute(
+            'SELECT COUNT(*) FROM tracked_accounts t JOIN plaid_items i ON i.item_id = t.item_id'
+            ' WHERE i.user_id = ?', (user_id,)
+        ).fetchone()[0]
+        removed_expenses = conn.execute(
+            'SELECT COUNT(*) FROM expenses e'
+            ' JOIN tracked_accounts t ON t.tracked_account_id = e.tracked_account_id'
+            ' JOIN plaid_items i ON i.item_id = t.item_id WHERE i.user_id = ?', (user_id,)
+        ).fetchone()[0]
 
-    with db() as conn:
-        # imported expenses first (also covers any not tied to a card), then the banks:
-        # deleting a bank also deletes its cards/accounts and its investment accounts + holdings.
-        expenses = conn.execute(
-            "DELETE FROM expenses WHERE user_id = ? AND source = 'plaid'", (user_id,)
-        ).rowcount
-        accounts = conn.execute(
-            "SELECT COUNT(*) FROM tracked_accounts WHERE user_id = ? AND source = 'plaid'", (user_id,)
-        ).fetchone()[0]
-        investments = conn.execute(
-            'SELECT COUNT(*) FROM investment_accounts WHERE user_id = ?', (user_id,)
-        ).fetchone()[0]
+        for item in items:
+            try:
+                _call('item_remove', plaid_client.item_remove,
+                      ItemRemoveRequest(access_token=item['access_token']))
+            except Exception:
+                pass            # already logged by _call; forget the bank here anyway
+
         conn.execute('DELETE FROM plaid_items WHERE user_id = ?', (user_id,))
-    log_event('api', 'plaid_disconnected', 'INFO', banks=len(items), accounts=accounts,
-              expenses=expenses, investments=investments)
-    return jsonify({'banks': len(items), 'accounts': accounts, 'expenses': expenses,
-                    'investments': investments})
+
+    log_event('api', 'plaid_disconnected', 'INFO', banks=len(items),
+              accounts=removed_accounts, expenses=removed_expenses)
+    return jsonify(ok=True, removed_banks=len(items), removed_accounts=removed_accounts,
+                   removed_expenses=removed_expenses)

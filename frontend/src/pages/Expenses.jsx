@@ -1,22 +1,20 @@
 import { useEffect, useState } from 'react'
-import {
-    addExpense,
-    deleteExpense,
-    loadExpenses
-} from '../backend'
+import { addExpense, deleteExpense, getExpenses } from '../api'
+import { todayLocalISO } from '../dates'
 
-// Today's date in the person's own time zone (toISOString() uses UTC, which is already
-// "tomorrow" in the evening in the US, and the backend rejects future dates).
-function localToday() {
-    const now = new Date()
-    const month = String(now.getMonth() + 1).padStart(2, '0')
-    const day = String(now.getDate()).padStart(2, '0')
-    return `${now.getFullYear()}-${month}-${day}`
+const EMPTY_SUMMARY = {
+    total_spent: 0,
+    total_expenses: 0,
+    top_category: ''
 }
 
 function Expenses() {
-    // The expenses come from the backend (saved in the database), newest first
+    // Saved in the backend (GET/POST/DELETE /api/expenses), not in localStorage
     const [expenses, setExpenses] = useState([])
+    const [summary, setSummary] = useState(EMPTY_SUMMARY)
+    const [isLoading, setIsLoading] = useState(true)
+    const [isSaving, setIsSaving] = useState(false)
+    const [loadError, setLoadError] = useState('')
 
     const [showForm, setShowForm] = useState(false)
     const [errorMessage, setErrorMessage] = useState('')
@@ -25,7 +23,7 @@ function Expenses() {
         description: '',
         amount: '',
         category: 'Groceries',
-        date: localToday()
+        date: todayLocalISO()
     })
 
     const categories = [
@@ -40,6 +38,31 @@ function Expenses() {
         'Other'
     ]
 
+    function applyExpenses(data) {
+        setExpenses(data.expenses || [])
+        setSummary(data.summary || EMPTY_SUMMARY)
+        setLoadError('')
+    }
+
+    function showLoadError(error) {
+        setLoadError(error.message)
+    }
+
+    async function loadExpenses() {
+        try {
+            applyExpenses(await getExpenses({ limit: 500 }))
+        } catch (error) {
+            showLoadError(error)
+        }
+    }
+
+    useEffect(() => {
+        getExpenses({ limit: 500 })
+            .then(applyExpenses)
+            .catch(showLoadError)
+            .finally(() => setIsLoading(false))
+    }, [])
+
     function updateForm(event) {
         const { name, value } = event.target
 
@@ -48,12 +71,6 @@ function Expenses() {
             [name]: value
         }))
     }
-
-    useEffect(() => {
-        loadExpenses()
-            .then(setExpenses)
-            .catch(error => setErrorMessage(error.message))
-    }, [])
 
     async function handleSubmit(event) {
         event.preventDefault()
@@ -75,78 +92,54 @@ function Expenses() {
             return
         }
 
+        if (form.date > todayLocalISO()) {
+            setErrorMessage('The date cannot be in the future.')
+            return
+        }
+
+        setIsSaving(true)
+
         try {
-            // Saved by the backend, which sends the saved expense back
             await addExpense({
                 description: form.description.trim(),
-                amount,
+                amount: form.amount,
                 category: form.category,
                 date: form.date
             })
-            setExpenses(await loadExpenses())
         } catch (error) {
             setErrorMessage(error.message)
+            setIsSaving(false)
             return
         }
+
+        await loadExpenses()
 
         setForm({
             description: '',
             amount: '',
             category: 'Groceries',
-            date: localToday()
+            date: todayLocalISO()
         })
 
         setErrorMessage('')
+        setIsSaving(false)
         setShowForm(false)
     }
 
     async function handleDelete(id) {
         try {
             await deleteExpense(id)
-            setExpenses(
-                expenses.filter(expense => expense.id !== id)
-            )
+            await loadExpenses()
         } catch (error) {
-            setErrorMessage(error.message)
+            setLoadError(error.message)
         }
     }
 
-    const totalSpent = expenses.reduce(
-        (total, expense) =>
-            total + Number(expense.amount || 0),
-        0
-    )
-
-    const categoryTotals = expenses.reduce(
-        (totals, expense) => {
-            totals[expense.category] =
-                (totals[expense.category] || 0) +
-                Number(expense.amount || 0)
-
-            return totals
-        },
-        {}
-    )
-
-    // Blank until there is an expense. When categories tie for the top spot, all are shown.
-    const highestCents = Math.max(
-        0,
-        ...Object.values(categoryTotals).map(total =>
-            Math.round(total * 100)
-        )
-    )
-
-    const topCategory =
-        highestCents > 0
-            ? categories
-                .filter(
-                    name =>
-                        Math.round(
-                            (categoryTotals[name] || 0) * 100
-                        ) === highestCents
-                )
-                .join(', ')
-            : ''
+    // The three boxes come from the backend's summary (it counts ALL expenses,
+    // and lists every tied category, e.g. "Dining, Car")
+    const totalSpent = Number(summary.total_spent || 0)
+    const totalCount = summary.total_expenses || 0
+    const topCategory = summary.top_category || 'None'
 
     return (
         <div className="dashboard-content expenses-page">
@@ -191,7 +184,7 @@ function Expenses() {
                     <span>Total expenses</span>
 
                     <strong>
-                        {expenses.length}
+                        {totalCount}
                     </strong>
                 </div>
 
@@ -291,6 +284,7 @@ function Expenses() {
                                 id="date"
                                 name="date"
                                 type="date"
+                                max={todayLocalISO()}
                                 value={form.date}
                                 onChange={updateForm}
                             />
@@ -313,8 +307,9 @@ function Expenses() {
                         <button
                             type="submit"
                             className="expense-save-button"
+                            disabled={isSaving}
                         >
-                            Save Expense
+                            {isSaving ? 'Saving...' : 'Save Expense'}
                         </button>
                     </div>
 
@@ -334,7 +329,17 @@ function Expenses() {
                     </div>
                 </div>
 
-                {expenses.length > 0 ? (
+                {loadError && (
+                    <div className="expense-error-message">
+                        {loadError}
+                    </div>
+                )}
+
+                {isLoading ? (
+                    <div className="expense-empty-state">
+                        <p>Loading expenses...</p>
+                    </div>
+                ) : expenses.length > 0 ? (
                     <div className="expense-table-wrapper">
 
                         <table className="expense-table">
@@ -367,13 +372,12 @@ function Expenses() {
                                     </td>
 
                                     <td>
-                                        {new Date(
-                                            `${expense.date}T00:00:00`
-                                        ).toLocaleDateString()}
+                                        {/* already in the date format chosen in Settings */}
+                                        {expense.date_display || expense.date}
                                     </td>
 
                                     <td>
-                                        {expense.source}
+                                        {expense.source_label || expense.source}
                                     </td>
 
                                     <td className="expense-amount">
@@ -390,6 +394,7 @@ function Expenses() {
                                     </td>
 
                                     <td>
+                                        {expense.source === 'manual' && (
                                         <button
                                             type="button"
                                             className="expense-delete-button"
@@ -401,6 +406,7 @@ function Expenses() {
                                         >
                                             Delete
                                         </button>
+                                        )}
                                     </td>
 
                                 </tr>

@@ -1,34 +1,51 @@
 import { useEffect, useState } from 'react'
+import { getInvestments, refreshInvestments } from '../api'
 
 function Investments() {
     const [investments, setInvestments] = useState([])
     const [isLoading, setIsLoading] = useState(true)
     const [errorMessage, setErrorMessage] = useState('')
+    const [noticeMessage, setNoticeMessage] = useState('')
+    const [hasLinkedBanks, setHasLinkedBanks] = useState(false)
+    const [lastUpdated, setLastUpdated] = useState('')
+    const [isRefreshing, setIsRefreshing] = useState(false)
+
+    // GET /api/plaid/investments: what Plaid reported for the linked banks
+    // (saved by the backend when a bank is connected or refreshed)
+    function applyInvestments(data) {
+        setInvestments(data.investments || [])
+        setHasLinkedBanks(Boolean(data.has_linked_banks))
+        setLastUpdated(data.last_updated_display || '')
+        setErrorMessage('')
+    }
+
+    function showLoadError(error) {
+        console.error('Unable to load investments:', error)
+        setErrorMessage(error.message || 'Unable to load investments.')
+    }
 
     useEffect(() => {
-        async function loadInvestments() {
-            try {
-                const response = await fetch('/api/plaid/investments', {
-                    credentials: 'include'
-                })
-
-                if (!response.ok) {
-                    setInvestments([])
-                    return
-                }
-
-                const data = await response.json()
-                setInvestments(data.investments || [])
-            } catch (error) {
-                console.error('Unable to load investments:', error)
-                setErrorMessage('Unable to load investments.')
-            } finally {
-                setIsLoading(false)
-            }
-        }
-
-        loadInvestments()
+        getInvestments()
+            .then(applyInvestments)
+            .catch(showLoadError)
+            .finally(() => setIsLoading(false))
     }, [])
+
+    async function handleRefresh() {
+        setIsRefreshing(true)
+        setNoticeMessage('')
+        try {
+            const result = await refreshInvestments()
+            const problems = (result.errors || [])
+                .map(problem => `${problem.institution || 'Bank'}: ${problem.message}`)
+            setNoticeMessage(problems.join(' '))
+            applyInvestments(await getInvestments())
+        } catch (error) {
+            setErrorMessage(error.message)
+        } finally {
+            setIsRefreshing(false)
+        }
+    }
 
     const totalValue = investments.reduce(
         (total, investment) =>
@@ -44,9 +61,29 @@ function Investments() {
                     <h1>Investments</h1>
                     <p>
                         Track your connected investment accounts and holdings.
+                        {lastUpdated && ` Last updated ${lastUpdated}.`}
                     </p>
                 </div>
+
+                {hasLinkedBanks && (
+                    <div className="dashboard-actions">
+                        <button
+                            type="button"
+                            className="btn new-budget-button"
+                            onClick={handleRefresh}
+                            disabled={isRefreshing}
+                        >
+                            {isRefreshing ? 'Refreshing...' : 'Refresh from Plaid'}
+                        </button>
+                    </div>
+                )}
             </div>
+
+            {noticeMessage && (
+                <div className="investment-error-message">
+                    {noticeMessage}
+                </div>
+            )}
 
             {errorMessage && (
                 <div className="investment-error-message">
@@ -142,8 +179,9 @@ function Investments() {
                         <h3>No investments available</h3>
 
                         <p>
-                            Your connected investment accounts will appear
-                            here once investment data is available.
+                            {hasLinkedBanks
+                                ? 'Your linked bank has not shared any investment accounts yet. Try Refresh from Plaid.'
+                                : 'Connect a bank on the Bank Accounts page. Its investment accounts (brokerage, 401(k), IRA) will appear here.'}
                         </p>
                     </div>
                 )}

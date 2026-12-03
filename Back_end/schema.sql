@@ -90,11 +90,11 @@ CREATE INDEX IF NOT EXISTS idx_bank_accounts_item ON bank_accounts(item_id);
 -- ---------------------------------------------------------------------------
 -- tracked_accounts  (the cards & accounts shown on the Expenses and Profile pages)
 --
--- A user can track at most 5 (see MAX_TRACKED_ACCOUNTS in validation.py and the
--- trigger below). Each one is EITHER typed in by hand (source 'manual') OR comes
+-- There is no limit on how many a user can track. Each one is EITHER typed in by hand (source 'manual') OR comes
 -- from a Plaid link (source 'plaid', then item_id + plaid_account_id are set).
 -- bank_accounts cannot hold hand-entered cards (it requires Plaid ids), which is
--- why this is a separate table.
+-- why this is a separate table. Every Plaid account here is also copied into
+-- bank_accounts by the backend (db_connection.sync_bank_accounts_table).
 --
 -- NEVER store a full card number, expiry date or CVV here. last4 is only the last
 -- four digits so the person can tell two cards apart.
@@ -114,15 +114,9 @@ CREATE TABLE IF NOT EXISTS tracked_accounts (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_tracked_accounts_user ON tracked_accounts(user_id);
 
--- Backstop for the "max 5 per user" rule (the API checks first and gives a friendly
--- message). If you change the limit, change it here AND in validation.py.
-CREATE TRIGGER IF NOT EXISTS trg_tracked_accounts_max_five
-BEFORE INSERT ON tracked_accounts
-FOR EACH ROW
-WHEN (SELECT COUNT(*) FROM tracked_accounts WHERE user_id = NEW.user_id) >= 5
-BEGIN
-    SELECT RAISE(ABORT, 'a user can track at most 5 cards/accounts');
-END;
+-- No limit on how many cards/accounts a user can track (Testing Website change).
+-- The old "max 5 per user" trigger is dropped from databases that already have it.
+DROP TRIGGER IF EXISTS trg_tracked_accounts_max_five;
 
 -- ---------------------------------------------------------------------------
 -- transfers  (UC-BUD-02, FR-BUD-002)

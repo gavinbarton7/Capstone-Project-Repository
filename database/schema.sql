@@ -1,3 +1,13 @@
+-- =============================================================================
+-- TESTING WEBSITE NOTE: this file is the backend's schema (Back_end/schema.sql),
+-- because Back_end/db_connection.py loads database/schema.sql when the two folders
+-- sit side by side. The team's earlier schema lacked tracked_accounts,
+-- investment_accounts and investment_holdings, and had a different user_settings
+-- layout, so Expenses / Dashboard / Accounts / Investments returned 500 errors.
+-- The team's user_profiles table is kept at the end (the backend does not use it;
+-- profile fields live on users).
+-- =============================================================================
+
 -- Cache Money: database schema (SQLite)
 --
 -- Conventions
@@ -90,11 +100,11 @@ CREATE INDEX IF NOT EXISTS idx_bank_accounts_item ON bank_accounts(item_id);
 -- ---------------------------------------------------------------------------
 -- tracked_accounts  (the cards & accounts shown on the Expenses and Profile pages)
 --
--- A user can track at most 5 (see MAX_TRACKED_ACCOUNTS in validation.py and the
--- trigger below). Each one is EITHER typed in by hand (source 'manual') OR comes
+-- There is no limit on how many a user can track. Each one is EITHER typed in by hand (source 'manual') OR comes
 -- from a Plaid link (source 'plaid', then item_id + plaid_account_id are set).
 -- bank_accounts cannot hold hand-entered cards (it requires Plaid ids), which is
--- why this is a separate table.
+-- why this is a separate table. Every Plaid account here is also copied into
+-- bank_accounts by the backend (db_connection.sync_bank_accounts_table).
 --
 -- NEVER store a full card number, expiry date or CVV here. last4 is only the last
 -- four digits so the person can tell two cards apart.
@@ -114,15 +124,9 @@ CREATE TABLE IF NOT EXISTS tracked_accounts (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_tracked_accounts_user ON tracked_accounts(user_id);
 
--- Backstop for the "max 5 per user" rule (the API checks first and gives a friendly
--- message). If you change the limit, change it here AND in validation.py.
-CREATE TRIGGER IF NOT EXISTS trg_tracked_accounts_max_five
-BEFORE INSERT ON tracked_accounts
-FOR EACH ROW
-WHEN (SELECT COUNT(*) FROM tracked_accounts WHERE user_id = NEW.user_id) >= 5
-BEGIN
-    SELECT RAISE(ABORT, 'a user can track at most 5 cards/accounts');
-END;
+-- No limit on how many cards/accounts a user can track (Testing Website change).
+-- The old "max 5 per user" trigger is dropped from databases that already have it.
+DROP TRIGGER IF EXISTS trg_tracked_accounts_max_five;
 
 -- ---------------------------------------------------------------------------
 -- transfers  (UC-BUD-02, FR-BUD-002)
@@ -275,3 +279,20 @@ CREATE TABLE IF NOT EXISTS investment_holdings (
 ) STRICT;
 
 CREATE INDEX IF NOT EXISTS idx_investment_holdings_account ON investment_holdings(investment_account_id);
+
+-- ---------------------------------------------------------------------------
+-- user_profiles (kept from the team's earlier database/schema.sql; not used by
+-- Back_end, which stores profile fields on `users`)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS user_profiles (
+    user_id    INTEGER PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
+    phone      TEXT    NOT NULL DEFAULT '',
+    birthday   TEXT                              -- 'YYYY-MM-DD' or NULL
+               CHECK (birthday IS NULL OR birthday IS date(birthday)),
+    street     TEXT    NOT NULL DEFAULT '',
+    city       TEXT    NOT NULL DEFAULT '',
+    state      TEXT    NOT NULL DEFAULT '',
+    zip        TEXT    NOT NULL DEFAULT '',
+    photo      TEXT,                             -- small image as a data: URL, or NULL
+    updated_at TEXT    NOT NULL DEFAULT (datetime('now'))
+) STRICT;

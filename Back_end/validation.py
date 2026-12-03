@@ -19,7 +19,6 @@ from decimal import Decimal, InvalidOperation
 MIN_PASSWORD_LENGTH = 8
 PHONE_DIGITS = 10   # US number basically
 ZIP_DIGITS = 5
-MAX_TRACKED_ACCOUNTS = 5     # cards/accounts one user can track (the database trigger enforces it too)
 MAX_EXPENSE_DOLLARS = 1_000_000
 MAX_BALANCE_DOLLARS = 100_000_000
 

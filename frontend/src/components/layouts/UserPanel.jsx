@@ -3,38 +3,57 @@ import { useNavigate } from 'react-router-dom'
 import { getProfile, logoutUser, PROFILE_UPDATED_EVENT } from '../../api'
 
 function UserPanel() {
-    const navigate = useNavigate()
-    const [isLoggingOut, setIsLoggingOut] = useState(false)
-    const [logoutError, setLogoutError] = useState('')
     const [user, setUser] = useState(null)
     const [photo, setPhoto] = useState(null)
+    const [isLoggingOut, setIsLoggingOut] = useState(false)
+    const [logoutError, setLogoutError] = useState('')
+    const navigate = useNavigate()
 
-    // The name and picture come from the saved profile in the backend, so they are the
-    // same on every device and after signing in again.
+    // Log out: shown at the bottom left of this sidebar on every page
+    async function handleLogout() {
+        setLogoutError('')
+        setIsLoggingOut(true)
+        try {
+            await logoutUser()
+            navigate('/login')
+        } catch (error) {
+            console.error('Unable to log out:', error)
+            setLogoutError('Unable to log out. Please try again.')
+            setIsLoggingOut(false)
+        }
+    }
+
+    // Name and picture come from the backend (GET /api/profile) instead of
+    // localStorage, and update when the Profile page saves.
     function showProfile(profile) {
+        if (!profile) {
+            return
+        }
         setUser({
             first_name: profile.first_name || '',
             last_name: profile.last_name || '',
             email: profile.email || ''
         })
-
         setPhoto(profile.photo || null)
     }
 
     useEffect(() => {
-        getProfile()
-            .then(({ profile }) => showProfile(profile))
-            .catch(error => {
-                console.error('Unable to load user:', error)
-            })
-    }, [])
-
-    // The Profile page announces a saved profile, so the name and picture update right away
-    useEffect(() => {
-        function handleProfileUpdated(event) {
-            if (event.detail) {
-                showProfile(event.detail)
+        async function loadUser() {
+            try {
+                const { profile } = await getProfile()
+                showProfile(profile)
+            } catch (error) {
+                console.error(
+                    'Unable to load user:',
+                    error
+                )
             }
+        }
+
+        loadUser()
+
+        function handleProfileUpdated(event) {
+            showProfile(event.detail)
         }
 
         window.addEventListener(
@@ -49,20 +68,6 @@ function UserPanel() {
             )
         }
     }, [])
-
-    async function handleLogout() {
-        setLogoutError('')
-        setIsLoggingOut(true)
-
-        try {
-            await logoutUser()
-            navigate('/login')
-        } catch (error) {
-            console.error('Unable to log out:', error)
-            setLogoutError('Unable to log out. Please try again.')
-            setIsLoggingOut(false)
-        }
-    }
 
     const firstName =
         user?.first_name ||
@@ -118,16 +123,16 @@ function UserPanel() {
                 Owner account
             </button>
 
-            <div className="user-panel-footer">
+            <div className="user-panel-logout">
                 {logoutError && (
-                    <span className="user-panel-error">
+                    <p className="user-panel-logout-error">
                         {logoutError}
-                    </span>
+                    </p>
                 )}
 
                 <button
                     type="button"
-                    className="user-panel-logout"
+                    className="user-panel-logout-button"
                     onClick={handleLogout}
                     disabled={isLoggingOut}
                 >

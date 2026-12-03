@@ -9,6 +9,7 @@ Each test uses its own temporary database, so your real cache_money.db is never 
 import os
 import sqlite3
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -280,12 +281,19 @@ def test_date_format_changes_displayed_dates(client):
     client.put("/api/settings", json={"date_format": "YYYY-MM-DD"})
     user = client.get("/api/profile").get_json()["user"]
     assert user["birthday_display"] == "1999-03-07" and user["birthday"] == "1999-03-07"
-    assert user["created_at_display"] == user["created_at"][:10]
+    assert user["created_at_display"] == local_day(user["created_at"])
 
 
 # =============================================================================
 # Budgets
 # =============================================================================
+def local_day(utc_timestamp):
+    """'YYYY-MM-DD HH:MM:SS' stored in UTC -> the local 'YYYY-MM-DD' it is shown as
+    (Testing Website: created_at is displayed on the computer's local day)."""
+    moment = datetime.strptime(utc_timestamp[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    return moment.astimezone().strftime("%Y-%m-%d")
+
+
 def test_budget_create_update_list_delete(client):
     assert client.get("/api/budgets").get_json() == {"budgets": []}
     created = client.post("/api/budgets", json={"items": [
@@ -454,23 +462,29 @@ def test_profile_and_settings_pages_use_the_saved_values(app):
     client.put("/api/profile", json={"city": "Kansas City", "birthday": "1999-03-07"})
     client.put("/api/settings", json={"date_format": "DD/MM/YYYY", "language": "fr", "week_start": "friday"})
     user = client.get("/api/profile").get_json()["user"]
-    year, month, day = user["created_at"][:10].split("-")
+    year, month, day = local_day(user["created_at"]).split("-")
     created = f"{day}/{month}/{year}"                 # DD/MM/YYYY, the format chosen above
     assert user["created_at_display"] == created
 
     profile = client.get("/profile").data.decode()
     assert 'value="Kansas City"' in profile and 'value="1999-03-07"' in profile
     assert f"Member since {created}" in profile
+    # The General tab (these dropdowns) was removed from the settings page in the Testing
+    # Website copy; the saved choices are still returned by the API.
     setting = client.get("/setting").data.decode()
-    assert 'value="DD/MM/YYYY" selected' in setting and 'value="fr" selected' in setting and 'value="friday" selected' in setting
+    assert 'data-tab="general"' not in setting and 'name="date_format"' not in setting
+    saved = client.get("/api/settings").get_json()["settings"]
+    assert saved["date_format"] == "DD/MM/YYYY" and saved["week_start"] == "friday"
 
 
 @pages
-def test_email_can_be_changed_from_the_settings_page_form(app):
+def test_email_can_be_changed_from_the_profile_page_form(app):
+    # The Account email box was on the settings page's General tab, which was removed in the
+    # Testing Website copy. The Profile page has the same Email box (same PUT /api/profile).
     client = sign_in(app)
-    assert 'name="email"' in client.get("/setting").data.decode()          # the Account email box is there
+    assert 'name="email"' not in client.get("/setting").data.decode()
+    assert 'name="email"' in client.get("/profile").data.decode()
     assert client.put("/api/profile", json={"email": "changed@example.com"}).status_code == 200   # what its button calls
-    assert 'value="changed@example.com"' in client.get("/setting").data.decode()
     assert 'value="changed@example.com"' in client.get("/profile").data.decode()
     assert form_log_in(app.test_client(), email="changed@example.com").status_code == 302
 

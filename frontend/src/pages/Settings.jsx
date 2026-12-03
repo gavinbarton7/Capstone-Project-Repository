@@ -1,15 +1,8 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import {
-    loadAccounts,
-    disconnectPlaid,
-    loadSettings,
-    saveSetting
-} from '../backend'
+import { getAccounts, getSettings, updateSettings } from '../api'
+
 const defaultSettings = {
-    language: 'English (US)',
-    dateFormat: 'MM/DD/YYYY',
-    weekStartsOn: 'Sunday',
     emailNotifications: true,
     budgetAlerts: true
 }
@@ -17,117 +10,62 @@ const defaultSettings = {
 function Settings() {
     const navigate = useNavigate()
 
-    const [activeTab, setActiveTab] = useState('general')
-    const [logoutError, setLogoutError] = useState('')
-    const [isLoggingOut, setIsLoggingOut] = useState(false)
+    const [activeTab, setActiveTab] = useState('notifications')
 
-    // Settings and connected accounts come from the backend (saved per person)
+    // Saved per account in the backend (GET/PUT /api/settings), not in localStorage
     const [settings, setSettings] = useState(defaultSettings)
     const [settingsError, setSettingsError] = useState('')
+
+    // Saved cards/accounts from the backend (GET /api/accounts)
     const [bankAccounts, setBankAccounts] = useState([])
-    const [confirmDisconnect, setConfirmDisconnect] = useState(false)
-    const [isDisconnecting, setIsDisconnecting] = useState(false)
-    const [disconnectMessage, setDisconnectMessage] = useState('')
+
     useEffect(() => {
+        async function loadSettings() {
+            try {
+                const { settings: saved } = await getSettings()
+                setSettings({
+                    emailNotifications: Boolean(saved.email_notifications),
+                    budgetAlerts: Boolean(saved.budget_alerts)
+                })
+            } catch (error) {
+                setSettingsError(error.message)
+            }
+        }
+
+        async function loadAccounts() {
+            try {
+                const data = await getAccounts()
+                setBankAccounts(data.accounts || [])
+            } catch {
+                setBankAccounts([])
+            }
+        }
+
         loadSettings()
-            .then(setSettings)
-            .catch(error => setSettingsError(error.message))
-    }, [])
-    useEffect(() => {
-        function refreshBankAccounts() {
-            loadAccounts()
-                .then(setBankAccounts)
-                .catch(() => setBankAccounts([]))
-        }
-        refreshBankAccounts()
-
-        window.addEventListener(
-            'focus',
-            refreshBankAccounts
-        )
-
-        return () => {
-            window.removeEventListener(
-                'focus',
-                refreshBankAccounts
-            )
-        }
+        loadAccounts()
     }, [])
 
-    // Shows the change right away, saves it, and puts the old value back if saving fails
     async function updateSetting(name, value) {
-        const previous = settings[name]
-        setSettingsError('')
+        const previous = settings
+
         setSettings(prev => ({
             ...prev,
             [name]: value
         }))
+        setSettingsError('')
+
         try {
-            setSettings(await saveSetting(name, value))
+            await updateSettings({ [name]: value })
         } catch (error) {
+            setSettings(previous)          // put it back: it was not saved
             setSettingsError(error.message)
-            setSettings(prev => ({
-                ...prev,
-                [name]: previous
-            }))
-        }
-    }
-
-    // Unhooks Plaid: removes the linked banks and everything that came from Plaid
-    async function handleDisconnectPlaid() {
-        setIsDisconnecting(true)
-        setDisconnectMessage('')
-
-        try {
-            await disconnectPlaid()
-            setBankAccounts([])
-            setConfirmDisconnect(false)
-            setDisconnectMessage(
-                'Plaid is disconnected. Your bank data has been removed.'
-            )
-        } catch (error) {
-            setDisconnectMessage(error.message)
-        } finally {
-            setIsDisconnecting(false)
-        }
-    }
-
-    async function handleLogout() {
-        setLogoutError('')
-        setIsLoggingOut(true)
-
-        try {
-            const response = await fetch(
-                '/api/auth/logout',
-                {
-                    method: 'POST',
-                    credentials: 'include'
-                }
-            )
-
-            if (response.ok) {
-                navigate('/login')
-            } else {
-                setLogoutError(
-                    'Unable to log out. Please try again.'
-                )
-            }
-        } catch (error) {
-            console.error(
-                'Unable to log out:',
-                error
-            )
-
-            setLogoutError(
-                'Unable to log out. Please try again.'
-            )
-        } finally {
-            setIsLoggingOut(false)
         }
     }
 
     const totalBankBalance =
-        bankAccounts.reduce(
+        bankAccounts
+            .filter(account => account.kind !== 'credit_card')
+            .reduce(
             (total, account) =>
                 total +
                 Number(
@@ -147,8 +85,8 @@ function Settings() {
                         <h1>Settings</h1>
 
                         <p>
-                            Manage your preferences,
-                            notifications, and connected accounts.
+                            Manage your notifications and
+                            connected accounts.
                         </p>
                     </div>
                 </div>
@@ -157,20 +95,6 @@ function Settings() {
             <div className="settings-content">
 
                 <div className="settings-tabs">
-
-                    <button
-                        type="button"
-                        className={
-                            activeTab === 'general'
-                                ? 'active'
-                                : ''
-                        }
-                        onClick={() =>
-                            setActiveTab('general')
-                        }
-                    >
-                        General
-                    </button>
 
                     <button
                         type="button"
@@ -203,158 +127,6 @@ function Settings() {
                     </button>
 
                 </div>
-
-                {settingsError && (
-                    <div className="settings-error-message">
-                        {settingsError}
-                    </div>
-                )}
-
-                {activeTab === 'general' && (
-                    <div className="settings-card">
-
-                        <div className="settings-card-heading">
-                            <h2>Preferences</h2>
-
-                            <p>
-                                Choose how information appears
-                                across Cache Money.
-                            </p>
-                        </div>
-
-                        <div className="settings-form-grid">
-
-                            <div className="settings-field">
-                                <label htmlFor="language">
-                                    Language
-                                </label>
-
-                                <select
-                                    id="language"
-                                    value={
-                                        settings.language
-                                    }
-                                    onChange={event =>
-                                        updateSetting(
-                                            'language',
-                                            event.target.value
-                                        )
-                                    }
-                                >
-                                    <option>
-                                        English (US)
-                                    </option>
-
-                                    <option>
-                                        English (UK)
-                                    </option>
-                                </select>
-                            </div>
-
-                            <div className="settings-field">
-                                <label htmlFor="dateFormat">
-                                    Date format
-                                </label>
-
-                                <select
-                                    id="dateFormat"
-                                    value={
-                                        settings.dateFormat
-                                    }
-                                    onChange={event =>
-                                        updateSetting(
-                                            'dateFormat',
-                                            event.target.value
-                                        )
-                                    }
-                                >
-                                    <option>
-                                        MM/DD/YYYY
-                                    </option>
-
-                                    <option>
-                                        DD/MM/YYYY
-                                    </option>
-
-                                    <option>
-                                        YYYY-MM-DD
-                                    </option>
-                                </select>
-                            </div>
-
-                            <div className="settings-field">
-                                <label htmlFor="weekStartsOn">
-                                    Week starts on
-                                </label>
-
-                                <select
-                                    id="weekStartsOn"
-                                    value={
-                                        settings.weekStartsOn
-                                    }
-                                    onChange={event =>
-                                        updateSetting(
-                                            'weekStartsOn',
-                                            event.target.value
-                                        )
-                                    }
-                                >
-                                    <option>
-                                        Sunday
-                                    </option>
-
-                                    <option>
-                                        Monday
-                                    </option>
-                                </select>
-                            </div>
-
-                        </div>
-
-                        <div className="settings-divider" />
-
-                        <div className="settings-card-heading">
-                            <h2>Account</h2>
-
-                            <p>
-                                Manage your current session.
-                            </p>
-                        </div>
-
-                        <div className="settings-action-row">
-
-                            <div>
-                                <strong>
-                                    Log out
-                                </strong>
-
-                                <p>
-                                    Sign out of your Cache Money
-                                    account on this device.
-                                </p>
-                            </div>
-
-                            <button
-                                type="button"
-                                className="settings-logout-button"
-                                onClick={handleLogout}
-                                disabled={isLoggingOut}
-                            >
-                                {isLoggingOut
-                                    ? 'Logging out...'
-                                    : 'Log out'}
-                            </button>
-
-                        </div>
-
-                        {logoutError && (
-                            <div className="settings-error-message">
-                                {logoutError}
-                            </div>
-                        )}
-
-                    </div>
-                )}
 
                 {activeTab === 'notifications' && (
                     <div className="settings-card">
@@ -442,8 +214,8 @@ function Settings() {
                         </div>
 
                         <div className="settings-saved-note">
-                            Notification preferences save
-                            automatically on this device.
+                            {settingsError ||
+                                'Notification preferences save automatically to your account.'}
                         </div>
 
                     </div>
@@ -503,7 +275,7 @@ function Settings() {
                                             <div
                                                 className="settings-bank-row"
                                                 key={
-                                                    account.account_id ||
+                                                    account.id ||
                                                     index
                                                 }
                                             >
@@ -581,9 +353,9 @@ function Settings() {
                                 </strong>
 
                                 <p>
-                                    Connect additional accounts or
-                                    review your current Plaid
-                                    Sandbox connection.
+                                    Connect, refresh or disconnect
+                                    your Plaid bank on the Bank
+                                    Accounts page.
                                 </p>
                             </div>
 
@@ -598,69 +370,6 @@ function Settings() {
                             </button>
 
                         </div>
-
-                        <div className="settings-divider" />
-
-                        <div className="settings-action-row">
-
-                            <div>
-                                <strong>
-                                    Disconnect Plaid
-                                </strong>
-
-                                <p>
-                                    Removes the linked banks and
-                                    everything pulled from Plaid
-                                    (accounts, imported expenses and
-                                    investments). Expenses you typed
-                                    in yourself are kept.
-                                </p>
-                            </div>
-
-                            {confirmDisconnect ? (
-                                <div className="settings-confirm-buttons">
-                                    <button
-                                        type="button"
-                                        className="settings-logout-button"
-                                        onClick={handleDisconnectPlaid}
-                                        disabled={isDisconnecting}
-                                    >
-                                        {isDisconnecting
-                                            ? 'Disconnecting...'
-                                            : 'Yes, disconnect'}
-                                    </button>
-
-                                    <button
-                                        type="button"
-                                        className="settings-green-button"
-                                        onClick={() =>
-                                            setConfirmDisconnect(false)
-                                        }
-                                        disabled={isDisconnecting}
-                                    >
-                                        Cancel
-                                    </button>
-                                </div>
-                            ) : (
-                                <button
-                                    type="button"
-                                    className="settings-logout-button"
-                                    onClick={() => {
-                                        setDisconnectMessage('')
-                                        setConfirmDisconnect(true)
-                                    }}
-                                >
-                                    Disconnect Plaid
-                                </button>
-                            )}
-
-                        </div>
-
-                        {disconnectMessage && (
-                            <div className="settings-error-message">
-                                {disconnectMessage}
-                            </div>
-                        )}
 
                     </div>
                 )}

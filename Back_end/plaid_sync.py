@@ -2,13 +2,13 @@
 
 This file has NO Plaid library in it. plaid_routes.py talks to Plaid and hands plain
 Python dicts to the functions here, which only touch the database. That keeps the
-rules (what counts as an expense, how duplicates are avoided, the 5-account limit)
+rules (what counts as an expense, how duplicates are avoided)
 in one place that can be tested without a Plaid account.
 
 WHAT HAPPENS
   save_link()   after a person connects a bank: remember the bank connection
                 (plaid_items) and turn its accounts into tracked_accounts, up to
-                the limit of 5 per person.
+                every trackable account (no limit).
   sync_item()   ask Plaid "what is new since last time?" (a bookmark called the
                 cursor is kept in plaid_items.sync_cursor) and apply the changes to
                 the expenses table: added, modified and removed transactions.
@@ -19,7 +19,7 @@ WHICH TRANSACTIONS BECOME EXPENSES
     - money in (refunds, paychecks, deposits)
     - transfers between accounts, and credit card payments (they would be counted
       twice: once as the card purchases and once as the payment)
-    - accounts that are not tracked (the person removed them, or the 5-account limit)
+    - accounts that are not tracked (the person removed them)
     - amounts not in US dollars
   A transaction is stored once: Plaid's transaction id is unique in the database, so
   syncing twice never duplicates anything.
@@ -35,7 +35,7 @@ import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from validation import MAX_TRACKED_ACCOUNTS
+from db_connection import sync_bank_accounts_table
 from dev_logging import log_event
 
 MAX_PAGES = 50      # safety stop so a bad cursor can never loop forever
@@ -118,8 +118,9 @@ def save_link(conn, user_id, plaid_item_id, access_token, institution_name, acco
     accounts: list of dicts with account_id, name, mask, type, subtype, current_balance
               (the shape plaid_routes.py builds).
     Returns {"item_id": <our id>, "accounts": [the same dicts + "id" and "status"]} where
-    status is "added", "exists", "skipped_limit" (the 5-account limit) or "skipped_type"
-    (a loan/investment account, not tracked).
+    status is "added", "exists" or "skipped_type" (a loan/investment account, not tracked).
+    There is no limit on how many accounts are saved (the 5-account limit was removed in
+    the Testing Website copy). Plaid accounts are also copied to bank_accounts.
     """
     item = conn.execute(
         "SELECT item_id, user_id FROM plaid_items WHERE plaid_item_id = ?", (plaid_item_id,)
@@ -141,9 +142,6 @@ def save_link(conn, user_id, plaid_item_id, access_token, institution_name, acco
             (stored, institution_name, item_id),
         )
 
-    used = conn.execute(
-        "SELECT COUNT(*) FROM tracked_accounts WHERE user_id = ?", (user_id,)
-    ).fetchone()[0]
     results = []
     for account in accounts:
         result = dict(account, id=None)
@@ -167,8 +165,6 @@ def save_link(conn, user_id, plaid_item_id, access_token, institution_name, acco
                 (balance, last4, item_id, existing["tracked_account_id"]),
             )
             result.update(id=existing["tracked_account_id"], status="exists")
-        elif used >= MAX_TRACKED_ACCOUNTS:
-            result["status"] = "skipped_limit"
         else:
             name = (account.get("name") or "Account").strip()[:60] or "Account"
             result["id"] = conn.execute(
@@ -178,8 +174,8 @@ def save_link(conn, user_id, plaid_item_id, access_token, institution_name, acco
                 (user_id, name, kind, last4, balance, item_id, account["account_id"]),
             ).lastrowid
             result["status"] = "added"
-            used += 1
         results.append(result)
+    sync_bank_accounts_table(conn)
     return {"item_id": item_id, "accounts": results}
 
 
@@ -296,6 +292,8 @@ def sync_item(conn, item, fetch_page):
                     "UPDATE tracked_accounts SET balance_cents = ? WHERE plaid_account_id = ?",
                     (cents, account["account_id"]),
                 )
+
+        sync_bank_accounts_table(conn)                   # new balances into bank_accounts too
 
         cursor = page.get("next_cursor") or cursor
         if not page.get("has_more"):

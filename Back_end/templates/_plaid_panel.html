@@ -1,5 +1,5 @@
 {# ------------------------------------------------------------------------------
-   "Connect bank with Plaid" + "Refresh from bank" buttons. Included by expenses.html
+   "Connect bank with Plaid" + "Disconnect Plaid" + "Refresh from bank" buttons. Included by expenses.html
    and accounts.html. Needs the cards & accounts panel (_accounts_panel.html) on the same
    page: it fires the "accounts-changed" event that shows or hides these buttons, and
    this file calls window.reloadAccounts() after a bank is connected.
@@ -7,6 +7,7 @@
 ------------------------------------------------------------------------------- #}
 <p>
   <button type="button" id="plaid-btn" hidden>Connect bank with Plaid</button>
+  <button type="button" id="disconnect-btn" hidden>Disconnect Plaid</button>
   <button type="button" id="refresh-btn" hidden>Refresh from bank</button>
 </p>
 <p id="bank-message"></p>
@@ -15,10 +16,13 @@
     const bankMessage = document.getElementById("bank-message");
     const plaidBtn = document.getElementById("plaid-btn");
     const refreshBtn = document.getElementById("refresh-btn");
+    const disconnectBtn = document.getElementById("disconnect-btn");
 
     window.addEventListener("accounts-changed", (event) => {
       plaidBtn.hidden = !event.detail.plaid_available;
-      refreshBtn.hidden = !event.detail.accounts.some(a => a.source === "plaid");
+      const linked = event.detail.accounts.some(a => a.source === "plaid");
+      refreshBtn.hidden = !linked;
+      disconnectBtn.hidden = !linked;
     });
 
     // ---------- connect a bank (Plaid) ----------
@@ -55,7 +59,6 @@
             const data = await res.json().catch(() => ({}));
             if (!res.ok) { bankMessage.textContent = data.error || "Could not connect the bank."; return; }
             let text = "Bank connected: " + data.added_accounts + " account(s) added.";
-            if (data.skipped_accounts) text += " " + data.skipped_accounts + " not added (limit of 5).";
             if (data.sync_error) text += " " + data.sync_error;
             bankMessage.textContent = text;
             window.reloadAccounts();
@@ -64,6 +67,20 @@
       } catch (error) {
         bankMessage.textContent = error.message;
       }
+    });
+
+    // ---------- disconnect every Plaid bank (POST /api/plaid/disconnect) ----------
+    disconnectBtn.addEventListener("click", async () => {
+      if (!confirm("Disconnect Plaid? This removes the accounts linked through Plaid, the expenses "
+                   + "imported from them and your Plaid investments. Expenses you added yourself are kept.")) return;
+      bankMessage.textContent = "Disconnecting...";
+      const res = await fetch("/api/plaid/disconnect", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      bankMessage.textContent = !res.ok ? (data.error || "Could not disconnect Plaid.")
+        : "Plaid disconnected: removed " + data.removed_accounts + " account(s) and "
+          + data.removed_expenses + " imported expense(s).";
+      window.reloadAccounts();
+      if (window.loadExpenses) window.loadExpenses();
     });
 
     refreshBtn.addEventListener("click", async () => {

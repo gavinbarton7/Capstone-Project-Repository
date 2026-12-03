@@ -5,8 +5,8 @@ A Flask + SQLite backend that works **three ways from the same files**:
 | Mode | What you get | How |
 |---|---|---|
 | **Backend only** | The plain HTML pages in `templates/` (sign up, login, dashboard, profile, settings, ...) plus the JSON API. No React needed. | `python app.py`, then open http://127.0.0.1:8000 |
-| **With the React frontend** | The JSON API only. The Vite dev server forwards every `/api/...` request to port 8000. | `python Back_end/app.py` in the repo, plus `npm run dev` in `frontend` |
-| **One server (React built)** | The real React site **and** the API from one command and one port. | `cd frontend && npm run build`, then `python Back_end/app.py`, open http://127.0.0.1:8000 |
+| **With the React frontend** | The JSON API only. The Vite dev server forwards every `/api/...` request to port 8000. | `python backend/app.py` in the repo, plus `npm run dev` in `frontend` |
+| **One server (React built)** | The real React site **and** the API from one command and one port. | `cd frontend && npm run build`, then `python backend/app.py`, open http://127.0.0.1:8000 |
 
 Nothing has to be switched by hand. If a built React site exists (`../frontend/dist`) it is served; otherwise the HTML pages are served when a `templates/` folder exists next to `app.py` (or `SERVE_HTML_PAGES=1`). Plaid is loaded only when `plaid_routes.py` and its packages are there.
 
@@ -38,7 +38,7 @@ Nothing has to be switched by hand. If a built React site exists (`../frontend/d
 | `plaid_sync.py` | Saves what Plaid returns (accounts and transactions) and holds the rules for what counts as an expense. No Plaid library in it, so it is fully testable. |
 | `schema.sql` | The database tables. |
 | `templates/` | The plain HTML pages. |
-| `test_backend.py`, `test_money_features.py`, `test_dashboard_features.py`, `test_investments_and_logs.py` | Automatic tests (259 of them). They can sit next to `app.py` or in a `tests/` folder. |
+| `test_backend.py`, `test_money_features.py`, `test_dashboard_features.py`, `test_investments_and_logs.py` | Automatic tests (254 of them). They can sit next to `app.py` or in a `tests/` folder. |
 
 Every `.py` file starts with a comment block explaining what it does, and each function has a short description.
 
@@ -57,15 +57,15 @@ To also use **Connect bank with Plaid**: `pip install plaid-python python-dotenv
 
 **With the React frontend** (repo root, two terminals):
 ```
-pip install -r Back_end/requirements.txt
-python Back_end/app.py                 # API on http://localhost:8000
+pip install -r backend/requirements.txt
+python backend/app.py                 # API on http://localhost:8000
 cd frontend && npm install && npm run dev
 ```
 
 **One server, real React site** (repo root; no `npm run dev` needed):
 ```
 cd frontend && npm install && npm run build && cd ..
-python Back_end/app.py                 # open http://127.0.0.1:8000
+python backend/app.py                 # open http://127.0.0.1:8000
 ```
 Rebuild (`npm run build`) after changing React code. `SERVE_FRONTEND=0` turns this off even when a build exists, and `FRONTEND_DIST=path` points at a build somewhere else (see `spa.py`).
 
@@ -87,7 +87,7 @@ No `SECRET_KEY` is needed any more: sign-in uses a random token stored in the da
 
 ## Where the database is
 
-- **Team repo** (`Back_end/` next to `database/`): `database/cache_money.db`, built from `database/schema.sql`.
+- **Team repo** (`backend/` next to `database/`): `database/cache_money.db`, built from `database/schema.sql`.
 - **Stand-alone folder**: `cache_money.db` in the same folder as `app.py`, built from the `schema.sql` next to it. If the file does not exist it is created on start.
 - On every start the app runs `schema.sql` (only creates what is missing, existing data is untouched) and adds any missing profile columns. Keep **one** copy of `schema.sql` per project: in the repo it is `database/schema.sql`.
 - The profile fields live on `users` (`phone`, `birthday`, `street_address`, `city`, `state`, `zip_code`, all optional). Settings live in `user_settings` (`user_id`, `language`, `date_format`, `week_start`), one row per user, created the first time they change a setting.
@@ -249,8 +249,8 @@ An account is `{ id, name, kind, kind_label, last4, balance, source, institution
 
 | Method | Path | Sign-in needed | What it does |
 |---|---|---|---|
-| GET | `/api/accounts` | Yes | `{ accounts, limit: 5, remaining, plaid_available }`. `remaining` is how many more can be added. `plaid_available` is true when the Plaid routes are loaded and the keys are set (use it to show or hide **Connect bank**). An empty `accounts` list is the signal to invite the person to add a card. |
-| POST | `/api/accounts` | Yes | Add by hand. Body: `name` (required, max 60), `kind` (default `credit_card`; `type` also works), `last4` (optional, 4 digits), `balance` (optional dollars, `amount` also works). Returns `201 { account }`. `400` for a bad value, `409` when 5 are already tracked. |
+| GET | `/api/accounts` | Yes | `{ accounts, plaid_available }`. There is no limit on how many cards/accounts a person can track. `plaid_available` is true when the Plaid routes are loaded and the keys are set (use it to show or hide **Connect bank**). An empty `accounts` list is the signal to invite the person to add a card. |
+| POST | `/api/accounts` | Yes | Add by hand. Body: `name` (required, max 60), `kind` (default `credit_card`; `type` also works), `last4` (optional, 4 digits), `balance` (optional dollars, `amount` also works). Returns `201 { account }`. `400` for a bad value. |
 | PUT or PATCH | `/api/accounts/<id>` | Yes | Change one. Typed-in accounts: `name`, `kind`, `last4`, `balance` (blank clears `last4`/`balance`). Connected (Plaid) accounts: only `name`; their details come from the bank. `404` if it is not yours. |
 | DELETE | `/api/accounts/<id>` | Yes | Removes the account **and the expenses saved under it**. Cash expenses are not affected. Returns `{ ok, removed_expenses }`. If it was the last account of a linked bank, the bank link is forgotten too. |
 
@@ -275,9 +275,8 @@ Needs `pip install plaid-python python-dotenv` and `PLAID_CLIENT_ID` / `PLAID_SE
 | Method | Path | Sign-in needed | What it does |
 |---|---|---|---|
 | POST | `/api/plaid/link-token` | Yes | Starts Plaid Link. Returns `{ link_token }`. Optional body `{ "product": "investments" }` opens Link for brokerage/retirement logins; without it the normal bank flow is used and investments are requested as an optional extra (if Plaid rejects that, it falls back to a plain bank link). |
-| POST | `/api/plaid/exchange-token` | Yes | Body `{ public_token, institution_name?, product? }` (`product: "investments"` skips the transactions pull). Saves the bank, adds its accounts (up to the limit of 5) and does a first sync. Returns `{ item_id, accounts, added_accounts, skipped_accounts, sync, sync_error? }`. Each account keeps the keys the React Bank page already reads (`account_id`, `name`, `mask`, `subtype`, `current_balance`...) and gains `id` (our id) and `status`: `added`, `exists`, `skipped_limit` (already tracking 5) or `skipped_type` (a loan/investment account is not tracked as a card; investment accounts go to the Investments page instead). Also returns `investments: { accounts, holdings }` from a quiet first pull of investments. |
+| POST | `/api/plaid/exchange-token` | Yes | Body `{ public_token, institution_name?, product? }` (`product: "investments"` skips the transactions pull). Saves the bank, adds all its checking, savings and credit card accounts (also copied to the `bank_accounts` table) and does a first sync. Returns `{ item_id, accounts, added_accounts, skipped_accounts, sync, sync_error? }`. Each account keeps the keys the React Bank page already reads (`account_id`, `name`, `mask`, `subtype`, `current_balance`...) and gains `id` (our id) and `status`: `added`, `exists` or `skipped_type` (a loan/investment account is not tracked as a card; investment accounts go to the Investments page instead). Also returns `investments: { accounts, holdings }` from a quiet first pull of investments. |
 | POST | `/api/plaid/sync` | Yes | Fetches what is new for every connected bank. Returns `{ added, modified, removed, skipped, items, errors }`. Wire it to a **Refresh from bank** button. Banks linked only for investments are skipped. |
-| DELETE | `/api/plaid/connection` | Yes | **Disconnect Plaid.** Tells Plaid to forget each linked bank, then deletes the person's linked banks and everything that came from Plaid (its cards/accounts, imported expenses, investment accounts and holdings) so the app looks empty again. Expenses and cards typed in by hand, the budget and the profile are kept. Returns `{ banks, accounts, expenses, investments }`. The Settings page's "Connected bank" tab has a button for it. |
 | POST | `/api/plaid/investments/refresh` | Yes | Pulls investment accounts and holdings for every connected bank. Returns `{ items, accounts, holdings, errors: [{ institution, code, message }], no_investments: [bank names] }`. A bank with no investments is listed in `no_investments`, not `errors`. |
 
 **The flow.** (1) The page asks `/link-token` and opens Plaid Link. (2) The person logs in to a bank (Sandbox: `user_good` / `pass_good`). (3) Link gives the page a `public_token`, which is posted to `/exchange-token`. (4) The backend swaps it for an access token, saves the accounts and fetches the transactions. (5) Later, `/sync` fetches only what is new, using a bookmark (cursor) kept per bank.
@@ -286,7 +285,7 @@ Needs `pip install plaid-python python-dotenv` and `PLAID_CLIENT_ID` / `PLAID_SE
 
 **Good to know**
 - Plaid cannot call a laptop (webhooks), so new transactions only arrive when `/sync` runs. Right after linking, Plaid may need a few seconds to prepare history, so the first sync can be empty: press Refresh.
-- The Sandbox bank has 9 accounts; 5 are trackable (checking, savings, CD, money market, credit card). If the person already tracks some, the extra ones are reported as `skipped_limit`.
+- Every checking, savings and credit card account the Sandbox bank shares is tracked (checking, savings, CD, money market, HSA, cash management, credit cards). Loans and investment accounts are not tracked as cards (`skipped_type`); investment accounts appear on the Investments page. `skipped_accounts` is kept in the answer and is always 0.
 - A failed sync changes nothing (the bookmark is not moved), so the next try picks up exactly where it was.
 
 ## Investments API (`investment_routes.py`, `investment_sync.py`)

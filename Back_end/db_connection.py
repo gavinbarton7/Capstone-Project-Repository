@@ -4,7 +4,7 @@ Everything that talks to SQLite goes through this one file, so there is only
 one place that knows WHERE the database is and HOW it gets created
 
 Where is the database?  (nothing to configure, it is picked by folder layout)
-  1. Team repo:   repo/Back_end/  (these files)  sits next to  repo/database/
+  1. Team repo:   repo/backend/  (these files)  sits next to  repo/database/
                   -> uses repo/database/cache_money.db and repo/database/schema.sql
   2. Stand-alone: one folder holding these files + schema.sql (+ cache_money.db)
                   -> uses cache_money.db in that same folder
@@ -149,6 +149,33 @@ def _add_missing_columns(conn):
         conn.execute(statement)
 
 
+def sync_bank_accounts_table(conn):
+    """Keep the bank_accounts table in step with the Plaid accounts in tracked_accounts.
+
+    The website works from tracked_accounts (it also holds typed-in cards, which
+    bank_accounts cannot). bank_accounts is the team's table for accounts that come from
+    Plaid, so every Plaid account is copied there too: added or updated (name, type,
+    last 4 digits, balance), and removed when it is no longer tracked. Disconnecting a
+    bank removes its rows through ON DELETE CASCADE. Safe to run any time.
+    (Testing Website change.)
+    """
+    conn.execute(
+        "INSERT INTO bank_accounts (item_id, plaid_account_id, name, type, account_number, balance_cents)"
+        " SELECT item_id, plaid_account_id, name,"
+        "        CASE kind WHEN 'credit_card' THEN 'credit' ELSE kind END,"
+        "        COALESCE('****' || last4, '****'),"
+        "        MAX(COALESCE(balance_cents, 0), 0)"          # the table does not allow negatives
+        " FROM tracked_accounts WHERE source = 'plaid' AND plaid_account_id IS NOT NULL"
+        " ON CONFLICT(plaid_account_id) DO UPDATE SET"
+        "   item_id = excluded.item_id, name = excluded.name, type = excluded.type,"
+        "   account_number = excluded.account_number, balance_cents = excluded.balance_cents"
+    )
+    conn.execute(
+        "DELETE FROM bank_accounts WHERE plaid_account_id NOT IN"
+        " (SELECT plaid_account_id FROM tracked_accounts WHERE plaid_account_id IS NOT NULL)"
+    )
+
+
 def init_db():
     """Create the database file and any missing tables/columns. Safe to run every start"""
     path = database_path()
@@ -157,6 +184,7 @@ def init_db():
     try:
         conn.executescript(find_schema().read_text(encoding="utf-8"))
         _add_missing_columns(conn)
+        sync_bank_accounts_table(conn)      # copies Plaid accounts linked before this change
         conn.commit()
         log_event("database", "db_ready", path=path, schema=find_schema())
     except (sqlite3.Error, OSError) as error:

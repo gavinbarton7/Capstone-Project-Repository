@@ -1,2 +1,4 @@
+# The SQLite file is created on first start (python Back_end/app.py or python database/db.py).
+# Never commit it: it holds people's accounts and Plaid tokens.
 cache_money.db
-*.db
+cache_money.db-journal

@@ -26,7 +26,7 @@ TO ADD A WHOLE NEW SETTING (a dropdown or an on/off switch): follow the commente
 "NEW SETTING TEMPLATE" in the middle of this file. It is 4 small steps.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from flask import Blueprint, g, jsonify
 
@@ -161,10 +161,21 @@ def format_date(value, date_format=None):
     if not value:
         return ""
     date_format = date_format or current_settings()["date_format"]
+    text = str(value)
     try:
-        day = datetime.strptime(str(value)[:10], "%Y-%m-%d")
+        if len(text) > 10:
+            # A timestamp ('2026-11-20 18:25:31') comes from SQLite's datetime('now'),
+            # which is UTC. Show it on the computer's local day, otherwise in the US
+            # evening it would already show tomorrow's date. (Testing Website fix)
+            day = (datetime.strptime(text[:19], "%Y-%m-%d %H:%M:%S")
+                   .replace(tzinfo=timezone.utc).astimezone())
+        else:
+            day = datetime.strptime(text[:10], "%Y-%m-%d")
     except ValueError:
-        return str(value)
+        try:
+            day = datetime.strptime(text[:10], "%Y-%m-%d")
+        except ValueError:
+            return text
     return day.strftime(DATE_FORMATS.get(date_format, DATE_FORMATS[DEFAULTS["date_format"]]))
 
 
