@@ -13,6 +13,11 @@ Endpoints (all need a signed-in user, otherwise 401)
                                          skipped_accounts, sync | sync_error}
     POST /api/plaid/sync             pull new transactions for every connected bank
                                      -> {added, modified, removed, skipped, items, errors}
+    DELETE /api/plaid/connection     DISCONNECT Plaid: removes every linked bank and everything that
+                                     came from Plaid (its cards/accounts, imported expenses and
+                                     investments) so the app looks empty again. Expenses and cards
+                                     typed in by hand, the budget and the profile are kept.
+                                     -> {banks, accounts, expenses, investments}
     POST /api/plaid/investments/refresh
                                      pull investment accounts + holdings (brokerage, 401(k), IRA ...)
                                      for every connected bank -> {items, accounts, holdings,
@@ -61,6 +66,7 @@ from plaid.model.country_code import CountryCode
 from plaid.model.institutions_get_by_id_request import InstitutionsGetByIdRequest
 from plaid.model.investments_holdings_get_request import InvestmentsHoldingsGetRequest
 from plaid.model.item_get_request import ItemGetRequest
+from plaid.model.item_remove_request import ItemRemoveRequest
 from plaid.model.item_public_token_exchange_request import ItemPublicTokenExchangeRequest
 from plaid.model.link_token_create_request import LinkTokenCreateRequest
 from plaid.model.link_token_create_request_user import LinkTokenCreateRequestUser
@@ -351,3 +357,42 @@ def refresh_investments():
     for problem in totals['errors']:
         problem.pop('detail', None)         # developer detail is logged, not sent to the browser
     return jsonify(totals)
+
+
+@plaid_bp.route('/connection', methods=['DELETE'])
+@login_required
+def disconnect_plaid():
+    """Unhook Plaid for the signed-in person (see the module docstring)."""
+    user_id = g.user['user_id']
+    with db() as conn:
+        items = conn.execute(
+            'SELECT item_id, access_token, institution_name FROM plaid_items WHERE user_id = ?',
+            (user_id,),
+        ).fetchall()
+
+    # Tell Plaid to forget the bank too. Best effort: if it fails (offline, already removed)
+    # we still clear our own data, and the reason is in the developer log.
+    for item in items:
+        try:
+            _call('item_remove', plaid_client.item_remove,
+                  ItemRemoveRequest(access_token=plaid_sync.read_access_token(item)))
+        except Exception:                      # already logged by _call
+            pass
+
+    with db() as conn:
+        # imported expenses first (also covers any not tied to a card), then the banks:
+        # deleting a bank also deletes its cards/accounts and its investment accounts + holdings.
+        expenses = conn.execute(
+            "DELETE FROM expenses WHERE user_id = ? AND source = 'plaid'", (user_id,)
+        ).rowcount
+        accounts = conn.execute(
+            "SELECT COUNT(*) FROM tracked_accounts WHERE user_id = ? AND source = 'plaid'", (user_id,)
+        ).fetchone()[0]
+        investments = conn.execute(
+            'SELECT COUNT(*) FROM investment_accounts WHERE user_id = ?', (user_id,)
+        ).fetchone()[0]
+        conn.execute('DELETE FROM plaid_items WHERE user_id = ?', (user_id,))
+    log_event('api', 'plaid_disconnected', 'INFO', banks=len(items), accounts=accounts,
+              expenses=expenses, investments=investments)
+    return jsonify({'banks': len(items), 'accounts': accounts, 'expenses': expenses,
+                    'investments': investments})

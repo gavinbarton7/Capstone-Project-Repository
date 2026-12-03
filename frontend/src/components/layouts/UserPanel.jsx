@@ -1,121 +1,68 @@
 import { useEffect, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { getProfile, logoutUser, PROFILE_UPDATED_EVENT } from '../../api'
 
 function UserPanel() {
+    const navigate = useNavigate()
+    const [isLoggingOut, setIsLoggingOut] = useState(false)
+    const [logoutError, setLogoutError] = useState('')
     const [user, setUser] = useState(null)
     const [photo, setPhoto] = useState(null)
 
+    // The name and picture come from the saved profile in the backend, so they are the
+    // same on every device and after signing in again.
+    function showProfile(profile) {
+        setUser({
+            first_name: profile.first_name || '',
+            last_name: profile.last_name || '',
+            email: profile.email || ''
+        })
 
-    function loadSavedProfile() {
-        try {
-            const storedProfile =
-                localStorage.getItem('money-profile')
-
-            const savedProfile = storedProfile
-                ? JSON.parse(storedProfile)
-                : {}
-
-            setUser(currentUser => ({
-                ...currentUser,
-                first_name:
-                    savedProfile.firstName ||
-                    currentUser?.first_name ||
-                    currentUser?.firstName ||
-                    '',
-                last_name:
-                    savedProfile.lastName ||
-                    currentUser?.last_name ||
-                    currentUser?.lastName ||
-                    ''
-            }))
-
-            const savedPhoto =
-                localStorage.getItem('money-profile-photo')
-
-            setPhoto(savedPhoto || null)
-        } catch (error) {
-            console.error(
-                'Unable to load saved profile:',
-                error
-            )
-        }
+        setPhoto(profile.photo || null)
     }
 
     useEffect(() => {
-        async function loadUser() {
-            try {
-                const response = await fetch('/api/auth/me', {
-                    credentials: 'include'
-                })
+        getProfile()
+            .then(({ profile }) => showProfile(profile))
+            .catch(error => {
+                console.error('Unable to load user:', error)
+            })
+    }, [])
 
-                if (response.ok) {
-                    const data = await response.json()
-                    const currentUser = data.user || data
-
-                    let savedProfile = {}
-
-                    try {
-                        const storedProfile =
-                            localStorage.getItem(
-                                'money-profile'
-                            )
-
-                        savedProfile = storedProfile
-                            ? JSON.parse(storedProfile)
-                            : {}
-                    } catch {
-                        savedProfile = {}
-                    }
-
-                    setUser({
-                        ...currentUser,
-                        first_name:
-                            savedProfile.firstName ||
-                            currentUser.first_name ||
-                            currentUser.firstName ||
-                            '',
-                        last_name:
-                            savedProfile.lastName ||
-                            currentUser.last_name ||
-                            currentUser.lastName ||
-                            ''
-                    })
-
-                    const savedPhoto =
-                        localStorage.getItem(
-                            'money-profile-photo'
-                        )
-
-                    setPhoto(savedPhoto || null)
-                }
-            } catch (error) {
-                console.error(
-                    'Unable to load user:',
-                    error
-                )
+    // The Profile page announces a saved profile, so the name and picture update right away
+    useEffect(() => {
+        function handleProfileUpdated(event) {
+            if (event.detail) {
+                showProfile(event.detail)
             }
         }
 
-        loadUser()
-    }, [])
-
-
-    useEffect(() => {
-        function handleProfileUpdated() {
-            loadSavedProfile()
-        }
-
         window.addEventListener(
-            'profile-updated',
+            PROFILE_UPDATED_EVENT,
             handleProfileUpdated
         )
 
         return () => {
             window.removeEventListener(
-                'profile-updated',
+                PROFILE_UPDATED_EVENT,
                 handleProfileUpdated
             )
         }
     }, [])
+
+    async function handleLogout() {
+        setLogoutError('')
+        setIsLoggingOut(true)
+
+        try {
+            await logoutUser()
+            navigate('/login')
+        } catch (error) {
+            console.error('Unable to log out:', error)
+            setLogoutError('Unable to log out. Please try again.')
+            setIsLoggingOut(false)
+        }
+    }
 
     const firstName =
         user?.first_name ||
@@ -170,6 +117,23 @@ function UserPanel() {
             >
                 Owner account
             </button>
+
+            <div className="user-panel-footer">
+                {logoutError && (
+                    <span className="user-panel-error">
+                        {logoutError}
+                    </span>
+                )}
+
+                <button
+                    type="button"
+                    className="user-panel-logout"
+                    onClick={handleLogout}
+                    disabled={isLoggingOut}
+                >
+                    {isLoggingOut ? 'Logging out...' : 'Log out'}
+                </button>
+            </div>
 
         </aside>
     )

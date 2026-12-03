@@ -87,6 +87,12 @@ class FakePlaid:
     def institutions_get_by_id(self, request):
         return SimpleNamespace(to_dict=lambda: {"institution": {"name": "First Platypus Bank"}})
 
+    def item_remove(self, request):
+        self.removed = getattr(self, "removed", 0) + 1
+        if getattr(self, "fail_remove", False):
+            raise api_error("INTERNAL_SERVER_ERROR")
+        return {"request_id": "r"}
+
     def investments_holdings_get(self, request):
         if isinstance(self.holdings, Exception):
             raise self.holdings
@@ -300,6 +306,72 @@ def test_fetch_error_helpers():
 
 def test_the_old_top_funds_endpoint_is_gone(client):
     assert client.get("/api/investments/top-funds").status_code == 404
+
+
+# =============================================================================
+# Disconnect Plaid ("unhook it so the app looks empty again")
+# =============================================================================
+def count(app, table, where="1=1"):
+    return sql(app, f"SELECT COUNT(*) FROM {table} WHERE {where}")[0][0]
+
+
+def add_plaid_expense(app, user_email="alex@example.com"):
+    """An expense that 'came from Plaid' (the fake Plaid cannot sync transactions)."""
+    conn = sqlite3.connect(__import__("os").environ["CACHE_MONEY_DB"])
+    conn.execute("PRAGMA foreign_keys = ON")
+    try:
+        user_id = conn.execute("SELECT user_id FROM users WHERE email = ?", (user_email,)).fetchone()[0]
+        account = conn.execute("SELECT tracked_account_id FROM tracked_accounts WHERE user_id = ? AND source = 'plaid'",
+                               (user_id,)).fetchone()[0]
+        conn.execute("INSERT INTO expenses (user_id, category_id, amount_cents, title, expense_date, source,"
+                     " tracked_account_id, plaid_transaction_id) VALUES (?, 1, 500, 'Coffee from bank', date('now'),"
+                     " 'plaid', ?, 'tx-1')", (user_id, account))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_disconnect_plaid_empties_everything_from_plaid_and_keeps_the_rest(app, client, fake):
+    link(client)                                                       # banks, cards, investments
+    add_plaid_expense(app)
+    client.post("/api/expenses", json={"description": "Pizza", "amount": 12.5, "category": "Dining"})
+    client.put("/api/budget", json={"limits": {"Dining": 200}})
+    assert count(app, "plaid_items") == 1 and count(app, "tracked_accounts") > 0 and count(app, "investment_accounts") == 4
+
+    response = client.delete("/api/plaid/connection")
+    body = response.get_json()
+    assert response.status_code == 200 and body["banks"] == 1 and body["investments"] == 4 and body["expenses"] == 1
+    assert fake.removed == 1                                           # Plaid was told to forget the bank
+    assert count(app, "plaid_items") == 0 and count(app, "tracked_accounts") == 0
+    assert count(app, "investment_accounts") == 0 and count(app, "investment_holdings") == 0
+    assert client.get("/api/accounts").get_json()["accounts"] == []
+    assert client.get("/api/investments").get_json()["has_linked_banks"] is False
+    expenses = client.get("/api/expenses").get_json()["expenses"]
+    assert [e["title"] for e in expenses] == ["Pizza"]                 # typed-in expense kept
+    assert client.get("/api/budget").get_json()["budget"]["limits"]["Dining"] == 200
+
+
+def test_disconnect_still_clears_our_data_when_plaid_refuses_to_forget_the_bank(app, client, fake, tmp_path):
+    link(client)
+    fake.fail_remove = True
+    assert client.delete("/api/plaid/connection").status_code == 200
+    assert count(app, "plaid_items") == 0
+    assert "plaid_error" in read_log(tmp_path, "api") and "plaid_disconnected" in read_log(tmp_path, "api")
+
+
+def test_disconnect_with_nothing_linked_is_fine(client, fake):
+    assert client.delete("/api/plaid/connection").get_json() == {"banks": 0, "accounts": 0, "expenses": 0, "investments": 0}
+
+
+def test_disconnect_only_touches_the_signed_in_person(app, client, fake):
+    link(client, product="investments")
+    other = sign_in(app, SAM)
+    other.delete("/api/plaid/connection")
+    assert client.get("/api/investments").get_json()["account_count"] == 4
+
+
+def test_disconnect_needs_sign_in(app, fake):
+    assert app.test_client().delete("/api/plaid/connection").status_code == 401
 
 
 # =============================================================================

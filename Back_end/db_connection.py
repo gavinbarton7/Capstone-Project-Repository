@@ -4,7 +4,7 @@ Everything that talks to SQLite goes through this one file, so there is only
 one place that knows WHERE the database is and HOW it gets created
 
 Where is the database?  (nothing to configure, it is picked by folder layout)
-  1. Team repo:   repo/backend/  (these files)  sits next to  repo/database/
+  1. Team repo:   repo/Back_end/  (these files)  sits next to  repo/database/
                   -> uses repo/database/cache_money.db and repo/database/schema.sql
   2. Stand-alone: one folder holding these files + schema.sql (+ cache_money.db)
                   -> uses cache_money.db in that same folder
