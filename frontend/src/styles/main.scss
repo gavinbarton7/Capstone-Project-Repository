@@ -2679,3 +2679,62 @@ body {
     padding-left: 48px;
   }
 }
+
+/* The sidebar stays in view while the page scrolls, so Log out is always at the bottom left */
+.user-panel {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: calc(100vh - 72px);
+  box-sizing: border-box;
+}
+
+@media (max-width: 900px) {
+  .user-panel {
+    position: static;
+    height: auto;
+  }
+}
+
+/* Log out at the bottom of the left sidebar */
+.user-panel-footer {
+  margin-top: auto;
+  padding-top: 24px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.user-panel-logout {
+  width: 100%;
+  padding: 10px 14px;
+
+  border: 1px solid #dfe4dc;
+  border-radius: 8px;
+  background-color: white;
+  color: #68736e;
+
+  font: inherit;
+  cursor: pointer;
+}
+
+.user-panel-logout:hover:not(:disabled) {
+  background-color: #f0f3ed;
+  color: #1e5a43;
+}
+
+.user-panel-logout:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.user-panel-error {
+  font-size: 12px;
+  color: #b3261e;
+}
+
+.settings-confirm-buttons {
+  display: flex;
+  gap: 8px;
+}

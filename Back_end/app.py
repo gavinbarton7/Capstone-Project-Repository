@@ -23,11 +23,11 @@ HOW THE BACKEND IS SPLIT (one job per file)
 THREE WAYS TO RUN IT (same code, nothing to switch by hand)
 THIS IS SO I (ANTONIO) CAN RUN IT WITHOUT USING FRONT END TOO
 OTHERS ARE FREE TO USE THIS WITH OR WITHOUT FRONT END
-    With the React frontend:   python backend/app.py      (API on port 8000;
+    With the React frontend:   python Back_end/app.py      (API on port 8000;
                                the Vite dev server forwards /api/... to it)
     Backend only:              python app.py     then open http://127.0.0.1:8000
                                (serves the HTML pages from /templates)
-    One server, React built:   cd frontend && npm run build, then python backend/app.py
+    One server, React built:   cd frontend && npm run build, then python Back_end/app.py
                                -> http://127.0.0.1:8000 shows the real React site
                                (needs frontend/dist; see spa.py. No npm run dev needed)
     To run with the pages turned off:  set SERVE_HTML_PAGES=0
@@ -51,7 +51,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 # The files in this folder import each other by plain name (from auth import ...)
 # Putting the folder on the path makes that work however the app is started
-# (python app.py, python backend/app.py, flask run, or tests)
+# (python app.py, python Back_end/app.py, flask run, or tests)
 sys.path.insert(0, str(HERE))
 
 from flask import Flask, g, jsonify, request

@@ -68,6 +68,14 @@ function formatMemberSince(timestamp) {
     })
 }
 
+// Today's date in the person's own time zone (not UTC)
+function localToday() {
+    const now = new Date()
+    const month = String(now.getMonth() + 1).padStart(2, '0')
+    const day = String(now.getDate()).padStart(2, '0')
+    return `${now.getFullYear()}-${month}-${day}`
+}
+
 function Profile() {
     const fileInputRef = useRef(null)
 
@@ -171,22 +179,6 @@ function Profile() {
             setErrorMessage(error.message)
         }
 
-        const reader = new FileReader()
-
-        reader.onload = () => {
-            setPhoto(reader.result)
-
-            localStorage.setItem(
-                'money-profile-photo',
-                reader.result
-            )
-
-            window.dispatchEvent(
-                new Event('profile-updated')
-            )
-        }
-
-        reader.readAsDataURL(file)
     }
 
     const initials =
@@ -338,7 +330,7 @@ function Profile() {
                             value={form.birthday}
                             onChange={handleChange}
                             min="1900-01-01"
-                            max={new Date().toISOString().slice(0, 10)}
+                            max={localToday()}
                         />
                     </div>
 

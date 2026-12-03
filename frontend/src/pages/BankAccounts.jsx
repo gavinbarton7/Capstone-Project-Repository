@@ -1,16 +1,10 @@
 import { useEffect, useState } from 'react'
 import { usePlaidLink } from 'react-plaid-link'
-
+import { loadAccounts } from '../backend'
 function BankAccounts() {
     const [linkToken, setLinkToken] = useState(null)
-    const [accounts, setAccounts] = useState(() => {
-        try {
-            const savedAccounts = localStorage.getItem('money-bank-accounts')
-            return savedAccounts ? JSON.parse(savedAccounts) : []
-        } catch {
-            return []
-        }
-    })
+    // The accounts are saved by the backend, so they are still here after signing in again
+    const [accounts, setAccounts] = useState([])
     const [errorMessage, setErrorMessage] = useState('')
     const [isConnecting, setIsConnecting] = useState(false)
 
@@ -22,6 +16,30 @@ function BankAccounts() {
         'cash management'
     ]
 
+    function bankOnly(saved) {
+        return saved.filter(account =>
+            bankAccountTypes.includes(
+                String(account.subtype).toLowerCase()
+            )
+        )
+    }
+
+    async function refreshAccounts() {
+        try {
+            setAccounts(bankOnly(await loadAccounts()))
+        } catch (error) {
+            console.error('Unable to load bank accounts:', error)
+        }
+    }
+
+    useEffect(() => {
+        loadAccounts()
+            .then(saved => setAccounts(bankOnly(saved)))
+            .catch(error => {
+                console.error('Unable to load bank accounts:', error)
+            })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [])
     useEffect(() => {
         async function createLinkToken() {
             try {
@@ -66,25 +84,13 @@ function BankAccounts() {
                     })
                 })
 
-                const data = await response.json()
-
                 if (!response.ok) {
                     setErrorMessage('Unable to load bank accounts.')
                     return
                 }
 
-                const filteredAccounts = data.accounts.filter(account =>
-                    bankAccountTypes.includes(
-                        String(account.subtype).toLowerCase()
-                    )
-                )
-
-                setAccounts(filteredAccounts)
-
-                localStorage.setItem(
-                    'money-bank-accounts',
-                    JSON.stringify(filteredAccounts)
-                )
+                // The backend saved the accounts; show the saved list
+                await refreshAccounts()
             } catch (error) {
                 console.error('Unable to retrieve Plaid accounts:', error)
                 setErrorMessage('Unable to load bank accounts.')

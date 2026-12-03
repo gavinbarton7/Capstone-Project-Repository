@@ -1,6 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from '@iconify/react'
-
+import {
+    loadAccounts,
+    loadBudget,
+    loadExpenses,
+    saveBudgetPlan
+} from '../backend'
 const categorySettings = [
     {
         name: 'Groceries',
@@ -40,15 +45,6 @@ const categorySettings = [
     }
 ]
 
-function readStorage(key, fallback) {
-    try {
-        const saved = localStorage.getItem(key)
-        return saved ? JSON.parse(saved) : fallback
-    } catch {
-        return fallback
-    }
-}
-
 function formatMoney(value) {
     return Number(value || 0).toLocaleString('en-US', {
         style: 'currency',
@@ -59,24 +55,26 @@ function formatMoney(value) {
 function Dashboard() {
     const [user, setUser] = useState(null)
 
-    const [expenses] = useState(() =>
-        readStorage('money-expenses', [])
-    )
-
-    const [bankAccounts] = useState(() =>
-        readStorage('money-bank-accounts', [])
-    )
-
-    const [budget, setBudget] = useState(() =>
-        readStorage('money-budget', {})
-    )
-
-    const [draftBudget, setDraftBudget] = useState(() =>
-        readStorage('money-budget', {})
-    )
-
+    // Expenses, accounts and the budget come from the backend (the database)
+    const [expenses, setExpenses] = useState([])
+    const [bankAccounts, setBankAccounts] = useState([])
+    const [budget, setBudget] = useState({})
+    const [draftBudget, setDraftBudget] = useState({})
+    const [budgetError, setBudgetError] = useState('')
     const [showBudgetEditor, setShowBudgetEditor] =
         useState(false)
+    const budgetEditorRef = useRef(null)
+
+    // The editor opens at the top of the page. "Manage budget" is at the bottom, so
+    // scroll up to it, otherwise the button looks like it did nothing.
+    useEffect(() => {
+        if (showBudgetEditor && budgetEditorRef.current) {
+            budgetEditorRef.current.scrollIntoView({
+                behavior: 'smooth',
+                block: 'start'
+            })
+        }
+    }, [showBudgetEditor])
 
     useEffect(() => {
         async function loadUser() {
@@ -101,8 +99,23 @@ function Dashboard() {
         loadUser()
     }, [])
 
-    const now = new Date()
+    useEffect(() => {
+        loadExpenses().then(setExpenses).catch(() => {})
+        loadBudget().then(setBudget).catch(() => {})
 
+        // Credit cards are money owed, not assets, so only checking and savings count here
+        loadAccounts()
+            .then(accounts =>
+                setBankAccounts(
+                    accounts.filter(
+                        account => account.kind !== 'credit_card'
+                    )
+                )
+            )
+            .catch(() => {})
+    }, [])
+
+    const now = new Date()
     const monthName = now.toLocaleDateString('en-US', {
         month: 'long'
     })
@@ -322,10 +335,11 @@ function Dashboard() {
 
     function openBudgetEditor() {
         setDraftBudget(budget)
+        setBudgetError('')
         setShowBudgetEditor(true)
     }
 
-    function saveBudget() {
+    async function saveBudget() {
         const cleanedBudget = {}
 
         categorySettings.forEach(category => {
@@ -337,13 +351,13 @@ function Dashboard() {
             )
         })
 
-        setBudget(cleanedBudget)
-
-        localStorage.setItem(
-            'money-budget',
-            JSON.stringify(cleanedBudget)
-        )
-
+        try {
+            // Saved by the backend, which sends the saved plan back
+            setBudget(await saveBudgetPlan(cleanedBudget))
+        } catch (error) {
+            setBudgetError(error.message)
+            return
+        }
         setShowBudgetEditor(false)
     }
 
@@ -397,7 +411,10 @@ function Dashboard() {
             </div>
 
             {showBudgetEditor && (
-                <section className="dashboard-card budget-editor-card">
+                <section
+                    className="dashboard-card budget-editor-card"
+                    ref={budgetEditorRef}
+                >
 
                     <div className="section-heading">
                         <div>
@@ -447,8 +464,13 @@ function Dashboard() {
 
                     </div>
 
-                    <div className="budget-editor-actions">
+                    {budgetError && (
+                        <div className="expense-error-message">
+                            {budgetError}
+                        </div>
+                    )}
 
+                    <div className="budget-editor-actions">
                         <button
                             type="button"
                             className="expense-cancel-button"
