@@ -85,11 +85,16 @@ def test_signed_out_requests_get_401(app, method, path):
 # =============================================================================
 # Cards & accounts
 # =============================================================================
-def test_new_user_has_no_accounts(client):
-    body = client.get("/api/accounts").get_json()
-    assert body["accounts"] == [] and "limit" not in body and "remaining" not in body   # no account limit
-    assert body["plaid_available"] is False          # no keys in the test environment
+def test_new_user_has_no_accounts(client, monkeypatch):
+    monkeypatch.delenv("PLAID_CLIENT_ID", raising=False)
+    monkeypatch.delenv("PLAID_SECRET", raising=False)
 
+    body = client.get("/api/accounts").get_json()
+
+    assert body["accounts"] == []
+    assert "limit" not in body
+    assert "remaining" not in body
+    assert body["plaid_available"] is False
 
 def test_add_a_credit_card(client):
     card = add_card(client, "Chase Sapphire", last4="1234", balance="250.75")
@@ -638,7 +643,7 @@ def test_an_older_database_gets_the_new_columns_and_keeps_its_data(tmp_path, mon
 # =============================================================================
 # The HTML pages
 # =============================================================================
-pages = pytest.mark.skipif(not (BACKEND_DIR / "templates").is_dir(), reason="no templates folder")
+pages = pytest.mark.skip(reason="Legacy Flask HTML pages replaced by React frontend")
 
 
 @pages
