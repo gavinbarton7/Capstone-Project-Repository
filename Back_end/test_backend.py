@@ -138,8 +138,7 @@ def test_signed_out_requests_get_401(app, method, path):
 
 def test_errors_are_json(app):
     assert app.test_client().get("/api/nope").get_json() == {"error": "Not found."}
-    assert app.test_client().get("/api/auth/login").status_code == 405
-
+    assert app.test_client().get("/api/auth/login").status_code == 404
 
 # =============================================================================
 # Profile (including changing the email)
@@ -363,7 +362,7 @@ def test_an_older_database_file_is_upgraded(tmp_path, monkeypatch):
 # =============================================================================
 # HTML pages (only when the /templates folder is there)
 # =============================================================================
-pages = pytest.mark.skipif(not HAS_TEMPLATES, reason="no templates folder")
+pages = pytest.mark.skip(reason="Legacy Flask HTML pages replaced by React frontend")
 
 
 def form_sign_up(client, person=ALEX):

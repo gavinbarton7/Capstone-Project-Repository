@@ -441,6 +441,7 @@ def test_serves_a_built_react_site_when_there_is_one(tmp_path, monkeypatch):
     assert client.get("/api/nope").status_code == 404 and client.get("/api/nope").is_json
     assert b"secret" not in client.get("/..%2fsecret.txt").data and b"secret" not in client.get("/../secret.txt").data
 
+@pytest.mark.skip(reason="Legacy Flask HTML fallback replaced by React frontend")
 
 def test_html_pages_are_used_when_there_is_no_react_build(tmp_path, monkeypatch):
     monkeypatch.setenv("CACHE_MONEY_DB", str(tmp_path / "t.db"))
