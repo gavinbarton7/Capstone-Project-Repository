@@ -1,7 +1,7 @@
 """Cards & accounts a person tracks (shown on the Expenses page AND the Profile page).
 
 Endpoints (all need a signed-in user, otherwise 401)
-    GET    /api/accounts          -> {accounts: [...], limit, remaining, plaid_available}
+    GET    /api/accounts          -> {accounts: [...], plaid_available}
     POST   /api/accounts          add a card/account by hand -> 201 {account}
     PUT    /api/accounts/<id>     change one      (also PATCH)  -> {account}
     DELETE /api/accounts/<id>     remove it AND the expenses that belong to it -> {ok, removed_expenses}
@@ -13,8 +13,9 @@ An account is
       balance  dollars, or null if not entered. For a credit card it is the amount owed
       source   "manual" (typed in) | "plaid" (linked through a bank, see plaid_routes.py)
 
-A person can track at most 5 (MAX_TRACKED_ACCOUNTS in validation.py; manual and Plaid
-accounts count together). The database also enforces it with a trigger.
+There is no limit on how many cards/accounts a person can track (the 5-account limit
+was removed in the Testing Website copy). Accounts linked through Plaid are also copied
+to the bank_accounts table (db_connection.sync_bank_accounts_table).
 
 SAFETY: this app does not store card numbers, expiry dates or CVV codes. "last4" is
 the only card digits kept, and anything longer is rejected on purpose.
@@ -27,16 +28,14 @@ POST body (names in brackets are also accepted)
 """
 
 import os
-import sqlite3
 
 from flask import Blueprint, current_app, g, jsonify
 
 from auth import json_body, login_required
-from db_connection import db
+from db_connection import db, sync_bank_accounts_table
 from validation import (
     ACCOUNT_KINDS,
     MAX_BALANCE_DOLLARS,
-    MAX_TRACKED_ACCOUNTS,
     pick,
     validate_account_kind,
     validate_last4,
@@ -45,11 +44,6 @@ from validation import (
 )
 
 accounts_bp = Blueprint("accounts", __name__, url_prefix="/api/accounts")
-
-LIMIT_MESSAGE = (
-    f"You can track up to {MAX_TRACKED_ACCOUNTS} cards/accounts. "
-    "Remove one to add another."
-)
 
 # columns every query below selects, so account_json() always has what it needs
 ACCOUNT_COLUMNS = (
@@ -100,12 +94,6 @@ def _load(conn, user_id, account_id):
     ).fetchone()
 
 
-def count_accounts(conn, user_id):
-    return conn.execute(
-        "SELECT COUNT(*) FROM tracked_accounts WHERE user_id = ?", (user_id,)
-    ).fetchone()[0]
-
-
 @accounts_bp.get("")
 @login_required
 def list_accounts():
@@ -117,8 +105,6 @@ def list_accounts():
         ).fetchall()
     return jsonify(
         accounts=[account_json(r) for r in rows],
-        limit=MAX_TRACKED_ACCOUNTS,
-        remaining=max(MAX_TRACKED_ACCOUNTS - len(rows), 0),
         plaid_available=plaid_available(),
     )
 
@@ -139,18 +125,13 @@ def create_account():
         return jsonify(error=error), 400
 
     user_id = g.user["user_id"]
-    try:
-        with db() as conn:
-            if count_accounts(conn, user_id) >= MAX_TRACKED_ACCOUNTS:
-                return jsonify(error=LIMIT_MESSAGE), 409
-            cursor = conn.execute(
-                "INSERT INTO tracked_accounts (user_id, name, kind, last4, balance_cents, source)"
-                " VALUES (?, ?, ?, ?, ?, 'manual')",
-                (user_id, name, kind, last4, cents),
-            )
-            account = account_json(_load(conn, user_id, cursor.lastrowid))
-    except sqlite3.IntegrityError:        # the database trigger caught a race
-        return jsonify(error=LIMIT_MESSAGE), 409
+    with db() as conn:
+        cursor = conn.execute(
+            "INSERT INTO tracked_accounts (user_id, name, kind, last4, balance_cents, source)"
+            " VALUES (?, ?, ?, ?, ?, 'manual')",
+            (user_id, name, kind, last4, cents),
+        )
+        account = account_json(_load(conn, user_id, cursor.lastrowid))
     return jsonify(account=account), 201
 
 
@@ -205,6 +186,7 @@ def update_account(account_id):
             f"UPDATE tracked_accounts SET {set_clause} WHERE tracked_account_id = ? AND user_id = ?",
             (*changes.values(), account_id, user_id),
         )
+        sync_bank_accounts_table(conn)            # a renamed Plaid account, in bank_accounts too
         return jsonify(account=account_json(_load(conn, user_id, account_id)))
 
 
@@ -235,4 +217,5 @@ def delete_account(account_id):
             ).fetchone()
             if still_used is None and investments_use_it is None:
                 conn.execute("DELETE FROM plaid_items WHERE item_id = ?", (current["item_id"],))
+        sync_bank_accounts_table(conn)            # its bank_accounts row goes too
     return jsonify(ok=True, removed_expenses=removed)

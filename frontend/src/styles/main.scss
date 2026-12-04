@@ -2680,61 +2680,71 @@ body {
   }
 }
 
-/* The sidebar stays in view while the page scrolls, so Log out is always at the bottom left */
-.user-panel {
-  position: sticky;
-  top: 0;
-  align-self: flex-start;
-  height: calc(100vh - 72px);
-  box-sizing: border-box;
+/* Disconnect Plaid button on the Bank Accounts page (same red outline as Log out) */
+.disconnect-plaid-button {
+  border-color: #c74343;
+  color: #c74343;
 }
 
-@media (max-width: 900px) {
-  .user-panel {
-    position: static;
-    height: auto;
-  }
+.disconnect-plaid-button:hover:not(:disabled),
+.month-button.disconnect-plaid-button:hover:not(:disabled) {
+  border-color: #c74343;
+  background-color: #fdf1f1;
+  color: #c74343;
 }
 
-/* Log out at the bottom of the left sidebar */
-.user-panel-footer {
-  margin-top: auto;
-  padding-top: 24px;
-
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
+/* Log out at the bottom left of the sidebar (every page). margin-top: auto pushes it to
+   the bottom of the sidebar; sticky keeps it in view while a long page scrolls. */
 .user-panel-logout {
+  margin-top: auto;
+  position: sticky;
+  bottom: 16px;
+  padding-top: 12px;
+}
+
+.user-panel-logout-button {
   width: 100%;
-  padding: 10px 14px;
+  padding: 8px;
 
-  border: 1px solid #dfe4dc;
+  border: 1px solid #c74343;
   border-radius: 8px;
-  background-color: white;
-  color: #68736e;
 
-  font: inherit;
+  background-color: white;
+  color: #c74343;
+
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
   cursor: pointer;
 }
 
-.user-panel-logout:hover:not(:disabled) {
-  background-color: #f0f3ed;
-  color: #1e5a43;
+.user-panel-logout-button:hover:not(:disabled) {
+  background-color: #fdf1f1;
 }
 
-.user-panel-logout:disabled {
+.user-panel-logout-button:disabled {
   opacity: 0.6;
   cursor: default;
 }
 
-.user-panel-error {
-  font-size: 12px;
-  color: #b3261e;
+.user-panel-logout-error {
+  margin: 0 0 6px;
+  color: #c74343;
+  font-size: 11px;
 }
 
-.settings-confirm-buttons {
-  display: flex;
-  gap: 8px;
+/* Small screens: the sidebar becomes a strip at the top, so no sticking */
+@media (max-width: 900px) {
+  .user-panel-logout {
+    position: static;
+  }
+}
+
+/* "Credit card balance owed" line under the bank total (Bank Accounts page) */
+.bank-summary-card .bank-summary-owed {
+  display: block;
+  margin-top: 6px;
+  color: #c74343;
+  font-size: 12px;
+  font-weight: 600;
 }

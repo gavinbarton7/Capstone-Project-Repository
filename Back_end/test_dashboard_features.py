@@ -433,7 +433,6 @@ def test_serves_a_built_react_site_when_there_is_one(tmp_path, monkeypatch):
     (tmp_path / "secret.txt").write_text("secret")
     monkeypatch.setenv("CACHE_MONEY_DB", str(tmp_path / "t.db"))
     monkeypatch.setenv("FRONTEND_DIST", str(dist))
-    monkeypatch.setenv("SERVE_FRONTEND", "1")
     monkeypatch.delenv("SERVE_HTML_PAGES", raising=False)
     client = create_app().test_client()
     assert b"REACT" in client.get("/").data and b"REACT" in client.get("/dashboard").data   # React Router paths
@@ -446,7 +445,7 @@ def test_serves_a_built_react_site_when_there_is_one(tmp_path, monkeypatch):
 def test_html_pages_are_used_when_there_is_no_react_build(tmp_path, monkeypatch):
     monkeypatch.setenv("CACHE_MONEY_DB", str(tmp_path / "t.db"))
     monkeypatch.setenv("FRONTEND_DIST", str(tmp_path / "does-not-exist"))
-    monkeypatch.setenv("SERVE_FRONTEND", "0")      # as if there were no build
+    monkeypatch.setenv("SERVE_FRONTEND", "1")
     app = create_app()
     assert app.config["FRONTEND_DIST"] is None and app.config["PAGES_ENABLED"] is True
 

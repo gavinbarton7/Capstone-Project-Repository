@@ -20,76 +20,20 @@
 <body>
   {% include "_nav.html" %}
   <h1>Settings</h1>
-  <p>Manage your preferences, alerts and connected accounts.</p>
+  <p>Manage your alerts and connected accounts.</p>
+  <!-- The General tab (language, date format, week start, account email, log out) was
+       removed. Email is changed on the Profile page and Log out is in the menu above. -->
 
   <div class="tabs">
-    <button type="button" data-tab="general" class="active">General</button>
-    <button type="button" data-tab="notifications">Notifications</button>
+    <button type="button" data-tab="notifications" class="active">Notifications</button>
     <button type="button" data-tab="bank">Connected bank</button>
   </div>
   <p id="message"></p>
 
-  <!-- ===================== General (the default tab) ===================== -->
-  <div class="panel" id="tab-general">
-    <h2>Preferences</h2>
-    <p>Manage how dates and other information appear across Money.</p>
-
-    <!-- The choices come from the backend (settings.options) and the saved value is pre-selected.
-         Each dropdown saves by itself as soon as it changes.
-
-         ADD A SETTING: copy a <label> block below, make `name` the setting's name (see the
-         "NEW SETTING TEMPLATE" in settings_routes.py) and loop over its options:
-
-         <label>Theme
-           <select name="theme" data-setting>
-             {% raw %}{% for o in settings.options.themes %}
-               <option value="{{ o.value }}" {% if o.value == settings.theme %}selected{% endif %}>{{ o.label }}</option>
-             {% endfor %}{% endraw %}
-           </select>
-         </label>
-         (for that you also add "themes" to OPTIONS in settings_routes.py)  -->
-    <label>Language
-      <select name="language" data-setting>
-        {% for o in settings.options.languages %}
-          <option value="{{ o.value }}" {% if o.value == settings.language %}selected{% endif %}>{{ o.label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <br>
-    <label>Date format
-      <select name="date_format" data-setting>
-        {% for o in settings.options.date_formats %}
-          <option value="{{ o.value }}" {% if o.value == settings.date_format %}selected{% endif %}>{{ o.label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <br>
-    <label>Week starts on
-      <select name="week_start" data-setting>
-        {% for o in settings.options.week_starts %}
-          <option value="{{ o.value }}" {% if o.value == settings.week_start %}selected{% endif %}>{{ o.label }}</option>
-        {% endfor %}
-      </select>
-    </label>
-
-    <!-- Account email: saves through PUT /api/profile (the same endpoint the Profile page uses).
-         The new email is written to the database right away and is what they sign in with next time. -->
-    <h2>Account email</h2>
-    <form id="email-form">
-      <label>Email <input type="email" name="email" value="{{ user.email }}" required></label>
-      <button type="submit">Update email</button>
-    </form>
-    <p id="email-message"></p>
-
-    <h3>Log out</h3>
-    <p>Sign out of your Money account on this device.</p>
-    <a href="/logout">Log out</a>
-  </div>
-
-  <!-- ===================== Notifications ===================== -->
+  <!-- ===================== Notifications (the default tab) ===================== -->
   <!-- Two on/off slides. They are saved (and are still set after you log in again) but do
        not send anything yet. -->
-  <div class="panel" id="tab-notifications" hidden>
+  <div class="panel" id="tab-notifications">
     <h2>Notifications</h2>
     <p>Choose which alerts you want to receive.</p>
     <div class="toggle-row">
@@ -118,7 +62,7 @@
     document.querySelectorAll(".tabs button").forEach(button =>
       button.addEventListener("click", () => {
         document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("active", b === button));
-        ["general", "notifications", "bank"].forEach(name =>
+        ["notifications", "bank"].forEach(name =>
           document.getElementById("tab-" + name).hidden = name !== button.dataset.tab);
         if (button.dataset.tab === "bank") loadBank();
       }));
@@ -138,36 +82,10 @@
       message.textContent = "Saved.";
       return true;
     }
-    document.querySelectorAll("select[data-setting]").forEach(select =>
-      select.addEventListener("change", async () => {
-        const ok = await save(select.name, select.value);
-        // A new date format changes every date on every page, so reload to show it.
-        // (Language and week start are only saved for now, nothing changes yet.)
-        if (ok && select.name === "date_format") location.reload();
-      }));
     document.querySelectorAll("input[data-flag]").forEach(box =>
       box.addEventListener("change", async () => {
         if (!(await save(box.name, box.checked))) box.checked = !box.checked;   // put it back if it failed
       }));
-
-    // ---------- account email ----------
-    const emailForm = document.getElementById("email-form");
-    const emailMessage = document.getElementById("email-message");
-    emailForm.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const res = await fetch("/api/profile", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: emailForm.elements.email.value }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        emailMessage.textContent = data.error || "Could not update the email.";
-        return;
-      }
-      emailForm.elements.email.value = data.user.email;   // shown the way it was saved (lowercase)
-      emailMessage.textContent = "Email updated. Use it the next time you sign in.";
-    });
 
     // ---------- connected bank tab ----------
     function money(n) {

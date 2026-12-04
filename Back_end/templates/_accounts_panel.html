@@ -13,7 +13,6 @@
   <h2>Cards &amp; accounts</h2>
   <p id="accounts-empty" hidden><strong>No credit card or account added yet.</strong> Add one below so your expenses can be sorted by card.</p>
   <ul id="accounts-list"></ul>
-  <p id="accounts-full" hidden>You are tracking the maximum of 5. Remove one to add another.</p>
 
   <form id="account-form">
     <h3>Add a credit card or account</h3>
@@ -36,7 +35,6 @@
     (function () {
       const list = document.getElementById("accounts-list");
       const emptyNote = document.getElementById("accounts-empty");
-      const fullNote = document.getElementById("accounts-full");
       const form = document.getElementById("account-form");
       const message = document.getElementById("account-message");
 
@@ -71,8 +69,6 @@
         });
 
         emptyNote.hidden = data.accounts.length > 0;
-        fullNote.hidden = data.remaining > 0;
-        form.hidden = data.remaining === 0;
         window.dispatchEvent(new CustomEvent("accounts-changed", { detail: data }));
       }
       window.reloadAccounts = reloadAccounts;

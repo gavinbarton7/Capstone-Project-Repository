@@ -264,7 +264,7 @@ def investments_payload(conn, user_id, format_date_text=lambda iso: iso):
             "value": balance if balance is not None else holdings_value,
             "holdings_value": holdings_value,
             "updated_at": row["updated_at"],
-            "updated_display": format_date_text(row["updated_at"][:10]),
+            "updated_display": format_date_text(row["updated_at"]),
             "holdings": holdings,
         })
     investments.sort(key=lambda a: (-(a["value"] or 0), a["name"]))
@@ -286,7 +286,7 @@ def investments_payload(conn, user_id, format_date_text=lambda iso: iso):
         "holding_count": sum(len(a["holdings"]) for a in investments),
         "by_subtype": sorted(groups.values(), key=lambda g: -g["total"]),
         "last_updated": last,
-        "last_updated_display": format_date_text(last[:10]) if last else None,
+        "last_updated_display": format_date_text(last) if last else None,
         "has_linked_banks": conn.execute(
             "SELECT 1 FROM plaid_items WHERE user_id = ?", (user_id,)
         ).fetchone() is not None,

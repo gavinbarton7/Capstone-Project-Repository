@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { getProfile, updateProfile, PROFILE_UPDATED_EVENT } from '../api'
+import { todayLocalISO } from '../dates'
 
 const EMPTY_PROFILE = {
     first_name: '',
@@ -66,14 +67,6 @@ function formatMemberSince(timestamp) {
         month: 'long',
         year: 'numeric'
     })
-}
-
-// Today's date in the person's own time zone (not UTC)
-function localToday() {
-    const now = new Date()
-    const month = String(now.getMonth() + 1).padStart(2, '0')
-    const day = String(now.getDate()).padStart(2, '0')
-    return `${now.getFullYear()}-${month}-${day}`
 }
 
 function Profile() {
@@ -173,12 +166,14 @@ function Profile() {
             return
         }
 
+        // The photo is saved together with the rest when Save profile is clicked.
+        // (Removed a leftover block here that called an undefined setPhoto and kept
+        // the picture in localStorage.)
         try {
             updateField('photo', await resizePhoto(file))
         } catch (error) {
             setErrorMessage(error.message)
         }
-
     }
 
     const initials =
@@ -330,7 +325,7 @@ function Profile() {
                             value={form.birthday}
                             onChange={handleChange}
                             min="1900-01-01"
-                            max={localToday()}
+                            max={todayLocalISO()}
                         />
                     </div>
 

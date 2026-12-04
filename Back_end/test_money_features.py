@@ -85,9 +85,9 @@ def test_signed_out_requests_get_401(app, method, path):
 # =============================================================================
 # Cards & accounts
 # =============================================================================
-def test_new_user_has_no_accounts_and_five_slots(client):
+def test_new_user_has_no_accounts(client):
     body = client.get("/api/accounts").get_json()
-    assert body["accounts"] == [] and body["limit"] == 5 and body["remaining"] == 5
+    assert body["accounts"] == [] and "limit" not in body and "remaining" not in body   # no account limit
     assert body["plaid_available"] is False          # no keys in the test environment
 
 
@@ -96,7 +96,7 @@ def test_add_a_credit_card(client):
     assert card["name"] == "Chase Sapphire" and card["kind"] == "credit_card" and card["kind_label"] == "Credit card"
     assert card["last4"] == "1234" and card["balance"] == 250.75 and card["source"] == "manual"
     body = client.get("/api/accounts").get_json()
-    assert [a["id"] for a in body["accounts"]] == [card["id"]] and body["remaining"] == 4
+    assert [a["id"] for a in body["accounts"]] == [card["id"]]
 
 
 def test_card_details_are_optional_and_kind_defaults_to_credit_card(client):
@@ -125,18 +125,16 @@ def test_bad_card_input_is_rejected(client, body, fragment):
     assert client.get("/api/accounts").get_json()["accounts"] == []
 
 
-def test_no_more_than_five_accounts(client):
-    for i in range(5):
+def test_there_is_no_account_limit(client):
+    # Testing Website: the 5-account limit was removed (API and database trigger)
+    for i in range(8):
         add_card(client, f"Card {i}")
-    sixth = client.post("/api/accounts", json={"name": "Card 6"})
-    assert sixth.status_code == 409 and "up to 5" in sixth.get_json()["error"]
-    assert client.get("/api/accounts").get_json()["remaining"] == 0
-    # the database itself refuses a sixth, even if the API check were skipped
+    assert len(client.get("/api/accounts").get_json()["accounts"]) == 8
     conn = get_connection()
-    with pytest.raises(Exception, match="at most 5"):
-        conn.execute("INSERT INTO tracked_accounts (user_id, name, kind) VALUES (?, 'x', 'checking')",
-                     (sql("SELECT user_id FROM users")[0][0],))
-    conn.close()
+    conn.execute("INSERT INTO tracked_accounts (user_id, name, kind) VALUES (?, 'x', 'checking')",
+                 (sql("SELECT user_id FROM users")[0][0],))
+    conn.commit(); conn.close()
+    assert len(client.get("/api/accounts").get_json()["accounts"]) == 9
 
 
 def test_the_limit_is_per_person(app, client):
@@ -439,12 +437,12 @@ def test_the_institution_name_from_plaid_link_is_used_when_given(client, fake_pl
     assert client.get("/api/accounts").get_json()["accounts"][0]["institution_name"] == "Chase"
 
 
-def test_linking_respects_the_five_account_limit(client, fake_plaid):
+def test_linking_adds_every_account_whatever_is_already_tracked(client, fake_plaid):
     add_card(client, "Cash back card"); add_card(client, "Rewards card"); add_card(client, "Debit")
     body = link_bank(client).get_json()
-    assert body["added_accounts"] == 2 and body["skipped_accounts"] == 3
-    assert [a["status"] for a in body["accounts"]][:5] == ["added", "added", "skipped_limit", "skipped_limit", "skipped_limit"]
-    assert len(client.get("/api/accounts").get_json()["accounts"]) == 5
+    assert body["added_accounts"] == 5 and body["skipped_accounts"] == 0
+    assert "skipped_limit" not in [a["status"] for a in body["accounts"]]
+    assert len(client.get("/api/accounts").get_json()["accounts"]) == 8
 
 
 def test_linking_the_same_bank_twice_adds_nothing_new_and_keeps_renames(client, fake_plaid):
@@ -631,7 +629,8 @@ def test_an_older_database_gets_the_new_columns_and_keeps_its_data(tmp_path, mon
     assert "sync_cursor" in {r[1] for r in conn.execute("PRAGMA table_info(plaid_items)")}
     assert conn.execute("SELECT description, title FROM expenses").fetchone() == ("Gas", None)
     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
-    assert {"tracked_accounts", "investment_accounts", "investment_holdings", "idx_expenses_plaid_tx", "trg_tracked_accounts_max_five"} <= names
+    assert {"tracked_accounts", "investment_accounts", "investment_holdings", "idx_expenses_plaid_tx"} <= names
+    assert "trg_tracked_accounts_max_five" not in names          # the 5-account limit was removed
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     conn.close()
 
