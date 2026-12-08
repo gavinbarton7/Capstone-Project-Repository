@@ -2748,3 +2748,126 @@ body {
   font-size: 12px;
   font-weight: 600;
 }
+
+/* Investment holdings */
+
+.holdings-section {
+  margin-top: 32px;
+}
+
+.holdings-section-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-bottom: 18px;
+}
+
+.holdings-section-heading h2 {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.holdings-section-heading p {
+  margin: 0;
+  color: #748078;
+  font-size: 13px;
+}
+
+.holdings-section-heading > span {
+  color: #748078;
+  font-size: 13px;
+}
+
+.holdings-account-group {
+  margin-bottom: 24px;
+  background: #fff;
+  border: 1px solid #dde4da;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.holdings-account-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 18px 20px;
+  background: #f5f8f3;
+  border-bottom: 1px solid #e2e7df;
+}
+
+.holdings-account-heading h3 {
+  margin: 0 0 3px;
+  font-size: 16px;
+}
+
+.holdings-account-heading span {
+  color: #748078;
+  font-size: 12px;
+}
+
+.holdings-table-header,
+.holdings-table-row {
+  display: grid;
+  grid-template-columns:
+    minmax(240px, 2fr)
+    minmax(90px, 0.7fr)
+    minmax(90px, 0.8fr)
+    minmax(100px, 0.9fr)
+    minmax(100px, 0.9fr)
+    minmax(100px, 0.9fr);
+  gap: 16px;
+  align-items: center;
+}
+
+.holdings-table-header {
+  padding: 11px 20px;
+  background: #fafbf9;
+  border-bottom: 1px solid #e7ebe5;
+  color: #748078;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.holdings-table-row {
+  padding: 14px 20px;
+  border-bottom: 1px solid #edf0eb;
+  font-size: 13px;
+}
+
+.holdings-table-row:last-child {
+  border-bottom: none;
+}
+
+.holding-name {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.holding-name strong {
+  font-size: 13px;
+}
+
+.holding-name span {
+  color: #748078;
+  font-size: 11px;
+}
+
+.investment-gain-positive {
+  color: #17663d;
+}
+
+.investment-gain-negative {
+  color: #b42318;
+}
+
+@media (max-width: 1000px) {
+  .holdings-table {
+    overflow-x: auto;
+  }
+
+  .holdings-table-header,
+  .holdings-table-row {
+    min-width: 850px;
+  }
+}
